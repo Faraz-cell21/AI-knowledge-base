@@ -1,0 +1,36 @@
+# Universal AI Knowledge Base
+
+A production-style, multi-user document intelligence platform powered by
+Retrieval-Augmented Generation (RAG).
+
+## Planned capabilities
+
+- Upload and manage documents across multiple knowledge bases.
+- Extract content from common document formats, including scanned PDFs.
+- Search documents using semantic and keyword retrieval.
+- Ask questions and receive evidence-grounded answers with citations.
+- Compare and reason across multiple documents.
+- Manage document ingestion, indexing, and processing status.
+
+## Technology stack
+
+- Frontend: React, TypeScript, Vite, Bun
+- Backend: Python 3.13, FastAPI
+- Database: PostgreSQL
+- Vector database: Qdrant
+- Queue and cache: Redis
+- Embeddings: Local Sentence Transformers
+- LLM: Groq API
+
+## Development status
+
+Currently setting up the development environment and infrastructure.
+
+## Requirements
+
+- Python 3.13
+- Bun
+- Docker Engine
+- Docker Compose
+- Tesseract OCR
+- OCRmyPDF
