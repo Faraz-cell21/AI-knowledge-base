@@ -1,0 +1,43 @@
+# Environment
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Frontend
+node_modules/
+dist/
+.vite/
+
+# Application storage
+storage/documents/*
+storage/models/*
+storage/temporary/*
+!storage/documents/.gitkeep
+!storage/models/.gitkeep
+!storage/temporary/.gitkeep
+
+# Docker and databases
+postgres_data/
+qdrant_data/
+redis_data/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
