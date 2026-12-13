@@ -4,7 +4,6 @@ import {
   ArrowUpRight,
   BookOpen,
   Boxes,
-  CheckCircle2,
   CircleHelp,
   FileText,
   FolderOpen,
