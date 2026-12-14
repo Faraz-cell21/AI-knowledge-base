@@ -1,16 +1,20 @@
 import type { ApiErrorResponse } from "../types/api";
 
-const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL || "/api/v1"
-).replace(/\/+$/, "");
+const configuredApiBaseUrl: string | undefined = import.meta.env.VITE_API_BASE_URL;
+
+if (!configuredApiBaseUrl) {
+  throw new Error("VITE_API_BASE_URL must be set in frontend/.env.local");
+}
+
+const API_BASE_URL = configuredApiBaseUrl.replace(/\/+$/, "");
 
 export class ApiError extends Error {
-  constructor(
-    message: string,
-    public readonly status: number,
-  ) {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
     super(message);
     this.name = "ApiError";
+    this.status = status;
   }
 }
 

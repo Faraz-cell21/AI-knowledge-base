@@ -4,14 +4,16 @@ from app.models.document import Document
 from app.models.ingestion_job import IngestionJob
 from app.models.knowledge_base import KnowledgeBase
 from app.models.message import Message
+from app.models.refresh_token import RefreshToken
 from app.models.user import User
 
 __all__ = [
-    "User",
-    "KnowledgeBase",
+    "Conversation",
     "Document",
     "IngestionJob",
-    "Conversation",
+    "KnowledgeBase",
     "Message",
+    "RefreshToken",
+    "User",
     "conversation_knowledge_bases",
 ]

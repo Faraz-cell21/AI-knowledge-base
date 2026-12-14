@@ -19,7 +19,7 @@ target_metadata = Base.metadata
 
 def run_migrations_offline() -> None:
     context.configure(
-        url=settings.database_url,
+        url=settings.database_url.get_secret_value(),
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -47,7 +47,7 @@ async def run_async_migrations() -> None:
     connectable = async_engine_from_config(
         {
             **section,
-            "sqlalchemy.url": settings.database_url,
+            "sqlalchemy.url": settings.database_url.get_secret_value(),
         },
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
