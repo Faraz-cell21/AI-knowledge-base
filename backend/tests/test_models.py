@@ -1,0 +1,40 @@
+import app.models  # noqa: F401
+from app.db.base import Base
+
+
+def test_all_domain_tables_are_registered() -> None:
+    expected_tables = {
+        "users",
+        "knowledge_bases",
+        "documents",
+        "ingestion_jobs",
+        "conversations",
+        "conversation_knowledge_bases",
+        "messages",
+    }
+
+    assert expected_tables.issubset(set(Base.metadata.tables))
+
+
+def test_document_foreign_key_exists() -> None:
+    document_table = Base.metadata.tables["documents"]
+
+    foreign_key_targets = {
+        foreign_key.target_fullname
+        for column in document_table.columns
+        for foreign_key in column.foreign_keys
+    }
+
+    assert "knowledge_bases.id" in foreign_key_targets
+    assert "users.id" in foreign_key_targets
+
+
+def test_conversation_association_has_composite_primary_key() -> None:
+    association_table = Base.metadata.tables["conversation_knowledge_bases"]
+
+    primary_key_columns = {column.name for column in association_table.primary_key.columns}
+
+    assert primary_key_columns == {
+        "conversation_id",
+        "knowledge_base_id",
+    }
