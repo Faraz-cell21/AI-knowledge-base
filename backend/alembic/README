@@ -1,0 +1,18 @@
+Database migrations for Universal AI Knowledge Base.
+
+Create a migration:
+    alembic revision --autogenerate -m "describe schema change"
+
+Apply migrations:
+    alembic upgrade head
+
+View current revision:
+    alembic current
+
+View migration history:
+    alembic history
+
+Rollback one revision:
+    alembic downgrade -1
+
+The migration environment loads DATABASE_URL from the root .env file.
