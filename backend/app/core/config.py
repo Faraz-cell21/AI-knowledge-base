@@ -11,9 +11,9 @@ MIN_AUTH_SECRET_KEY_LENGTH = 32
 class Settings(BaseSettings):
     """Application settings.
 
-    Every environment-specific value (hosts, origins, credentials, secrets) is
-    required and must come from the environment or the project-root `.env`
-    file. Only non-sensitive application tuning has defaults here.
+    Every environment-specific value (hosts, origins, credentials, secrets)
+    comes from the environment or the project-root `.env` file. Only
+    non-sensitive tuning and the local Redis broker URL have defaults here.
     """
 
     model_config = SettingsConfigDict(
@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     # Database
     database_url: SecretStr
     database_echo: bool = False
+
+    # Local Redis broker
+    redis_url: SecretStr = SecretStr("redis://127.0.0.1:6379/0")
 
     # Authentication
     auth_secret_key: SecretStr

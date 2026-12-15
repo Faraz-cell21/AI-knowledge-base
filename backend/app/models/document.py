@@ -129,6 +129,12 @@ class Document(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
 
+    # Normalized extraction output (see app.services.ingestion.content).
+    extracted_content: Mapped[dict[str, Any] | None] = mapped_column(
+        PortableJSONB,
+        nullable=True,
+    )
+
     knowledge_base: Mapped["KnowledgeBase"] = relationship(
         back_populates="documents",
     )

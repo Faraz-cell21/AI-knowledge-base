@@ -22,10 +22,13 @@ from app.services.document_storage import resolve_storage_path
 from app.services.documents import (
     delete_document,
     get_document,
+    get_document_extraction,
     list_documents,
     replace_document,
+    retry_document_ingestion,
     upload_document,
 )
+from app.services.ingestion.content import ExtractedContent
 
 router = APIRouter(
     prefix="/knowledge-bases/{knowledge_base_id}/documents",
@@ -161,3 +164,40 @@ async def delete(
     )
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/{document_id}/content",
+    response_model=ExtractedContent,
+    response_model_exclude_none=True,
+)
+async def get_content(
+    knowledge_base_id: UUID,
+    document_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    current_user: Annotated[User, Depends(get_current_active_user)],
+) -> ExtractedContent:
+    return await get_document_extraction(
+        session=session,
+        user_id=current_user.id,
+        knowledge_base_id=knowledge_base_id,
+        document_id=document_id,
+    )
+
+
+@router.post(
+    "/{document_id}/retry",
+    response_model=DocumentRead,
+)
+async def retry(
+    knowledge_base_id: UUID,
+    document_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    current_user: Annotated[User, Depends(get_current_active_user)],
+) -> DocumentRead:
+    return await retry_document_ingestion(
+        session=session,
+        user_id=current_user.id,
+        knowledge_base_id=knowledge_base_id,
+        document_id=document_id,
+    )

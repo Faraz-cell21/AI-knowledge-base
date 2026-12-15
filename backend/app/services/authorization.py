@@ -40,8 +40,10 @@ async def get_owned_document(
     session: AsyncSession,
     user_id: UUID,
     document_id: UUID,
+    *,
+    for_update: bool = False,
 ) -> Document:
-    result = await session.execute(
+    statement = (
         select(Document)
         .join(
             KnowledgeBase,
@@ -52,7 +54,9 @@ async def get_owned_document(
             KnowledgeBase.owner_id == user_id,
         )
     )
-    document = result.scalar_one_or_none()
+    if for_update:
+        statement = statement.with_for_update(of=Document)
+    document = await session.scalar(statement)
 
     if document is None:
         raise resource_not_found()

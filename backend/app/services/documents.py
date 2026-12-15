@@ -20,6 +20,7 @@ from app.services.document_storage import (
     delete_stored_file,
     store_upload,
 )
+from app.services.ingestion.content import ExtractedContent
 
 
 def duplicate_document_error() -> HTTPException:
@@ -154,10 +155,17 @@ async def get_document(
     user_id: UUID,
     knowledge_base_id: UUID,
     document_id: UUID,
+    *,
+    for_update: bool = False,
 ) -> Document:
     await get_owned_knowledge_base(session, user_id, knowledge_base_id)
 
-    document = await get_owned_document(session, user_id, document_id)
+    document = await get_owned_document(
+        session,
+        user_id,
+        document_id,
+        for_update=for_update,
+    )
 
     if document.knowledge_base_id != knowledge_base_id:
         raise resource_not_found()
@@ -177,6 +185,7 @@ async def replace_document(
         user_id,
         knowledge_base_id,
         document_id,
+        for_update=True,
     )
 
     stored: StoredUpload | None = None
@@ -221,6 +230,7 @@ async def replace_document(
         document.chunk_count = 0
         document.error_message = None
         document.document_metadata = {}
+        document.extracted_content = None
 
         session.add(_create_ingestion_job(document))
 
@@ -259,6 +269,7 @@ async def delete_document(
         user_id,
         knowledge_base_id,
         document_id,
+        for_update=True,
     )
 
     storage_key = document.storage_key
@@ -267,3 +278,55 @@ async def delete_document(
     await session.commit()
 
     delete_stored_file(storage_key)
+
+
+async def get_document_extraction(
+    session: AsyncSession,
+    user_id: UUID,
+    knowledge_base_id: UUID,
+    document_id: UUID,
+) -> ExtractedContent:
+    document = await get_document(
+        session,
+        user_id,
+        knowledge_base_id,
+        document_id,
+    )
+
+    if document.status != DocumentStatus.COMPLETED or document.extracted_content is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Extracted content is not available while the document is {document.status}.",
+        )
+
+    return ExtractedContent.model_validate(document.extracted_content)
+
+
+async def retry_document_ingestion(
+    session: AsyncSession,
+    user_id: UUID,
+    knowledge_base_id: UUID,
+    document_id: UUID,
+) -> Document:
+    document = await get_document(
+        session,
+        user_id,
+        knowledge_base_id,
+        document_id,
+        for_update=True,
+    )
+
+    if document.status != DocumentStatus.FAILED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only failed documents can be retried.",
+        )
+
+    document.status = DocumentStatus.QUEUED
+    document.error_message = None
+    session.add(_create_ingestion_job(document))
+
+    await session.commit()
+    await session.refresh(document)
+
+    return document

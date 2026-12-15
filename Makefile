@@ -39,13 +39,19 @@ env: ## Create .env files from the examples if they are missing
 # --------------------------------------------------------------------------- #
 
 .PHONY: dev
-dev: db migrate ## Start Postgres, apply migrations, run backend and frontend
-	@$(MAKE) --no-print-directory -j2 backend frontend
+dev: db migrate ## Start Postgres, apply migrations, run backend, worker and frontend
+	@$(MAKE) --no-print-directory -j3 backend worker frontend
 
 .PHONY: backend
 backend: ## Run the FastAPI server with auto-reload
 	cd $(BACKEND_DIR) && $(VENV_BIN)/uvicorn app.main:app --reload \
 		--host $(API_HOST) --port $(API_PORT)
+
+.PHONY: worker
+worker: ## Run the Celery ingestion worker with its scheduler (needs Redis)
+	cd $(BACKEND_DIR) && $(VENV_BIN)/celery -A app.workers.ingestion:celery_app worker \
+		--beat --loglevel=INFO --concurrency=1 \
+		--schedule ../storage/temporary/celerybeat-schedule
 
 .PHONY: frontend
 frontend: ## Run the Vite dev server

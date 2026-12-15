@@ -41,7 +41,7 @@ Common tasks are wrapped in the root `Makefile`. Run `make` to list them all.
 
 ```bash
 make setup   # create .env files, backend venv, and install all dependencies
-make dev     # start Postgres, apply migrations, run backend and frontend
+make dev     # start Postgres, apply migrations, run backend, worker and frontend
 ```
 
 Edit `.env` (and `frontend/.env.local`) after `make setup` creates them.
@@ -50,6 +50,7 @@ Edit `.env` (and `frontend/.env.local`) after `make setup` creates them.
 | ----------------------------- | ---------------------------------------------- |
 | `make backend`                | Run the FastAPI server with auto-reload        |
 | `make frontend`               | Run the Vite dev server                        |
+| `make worker`                 | Run the Celery ingestion worker and scheduler  |
 | `make db`                     | Start Postgres and wait until it is healthy    |
 | `make db-shell`               | Open `psql` inside the Postgres container      |
 | `make db-logs`                | Follow Postgres logs                           |
