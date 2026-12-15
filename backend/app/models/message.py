@@ -9,11 +9,11 @@ from sqlalchemy import (
     Text,
 )
 from sqlalchemy import Enum as SQLAlchemyEnum
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict, MutableList
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+from app.db.types import PortableJSONB
 from app.models.enums import MessageRole
 from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
@@ -76,14 +76,14 @@ class Message(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     citations: Mapped[list[dict[str, Any]]] = mapped_column(
-        MutableList.as_mutable(JSONB),
+        MutableList.as_mutable(PortableJSONB),
         default=list,
         nullable=False,
     )
 
     message_metadata: Mapped[dict[str, Any]] = mapped_column(
         "metadata",
-        MutableDict.as_mutable(JSONB),
+        MutableDict.as_mutable(PortableJSONB),
         default=dict,
         nullable=False,
     )

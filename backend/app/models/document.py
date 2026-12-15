@@ -12,11 +12,11 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy import Enum as SQLAlchemyEnum
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+from app.db.types import PortableJSONB
 from app.models.enums import DocumentStatus
 from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
@@ -124,7 +124,7 @@ class Document(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     document_metadata: Mapped[dict[str, Any]] = mapped_column(
         "metadata",
-        MutableDict.as_mutable(JSONB),
+        MutableDict.as_mutable(PortableJSONB),
         default=dict,
         nullable=False,
     )
