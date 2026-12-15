@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.document import Document
 from app.models.knowledge_base import KnowledgeBase
 from app.schemas.knowledge_base import (
     KnowledgeBaseCreate,
@@ -13,6 +14,7 @@ from app.schemas.knowledge_base import (
     KnowledgeBaseUpdate,
 )
 from app.services.authorization import get_owned_knowledge_base
+from app.services.document_storage import delete_stored_file
 
 
 def duplicate_name_error() -> HTTPException:
@@ -135,6 +137,11 @@ async def delete_knowledge_base(
         knowledge_base_id=knowledge_base_id,
     )
 
+    result = await session.execute(
+        select(Document.storage_key).where(Document.knowledge_base_id == knowledge_base_id)
+    )
+    storage_keys = list(result.scalars().all())
+
     await session.delete(knowledge_base)
 
     try:
@@ -145,3 +152,7 @@ async def delete_knowledge_base(
             status_code=status.HTTP_409_CONFLICT,
             detail="This knowledge base cannot currently be deleted.",
         ) from None
+
+    # Only remove physical files after the database transaction succeeds.
+    for storage_key in storage_keys:
+        delete_stored_file(storage_key)
