@@ -34,3 +34,31 @@ Currently setting up the development environment and infrastructure.
 - Docker Compose
 - Tesseract OCR
 - OCRmyPDF
+
+## Getting started
+
+Common tasks are wrapped in the root `Makefile`. Run `make` to list them all.
+
+```bash
+make setup   # create .env files, backend venv, and install all dependencies
+make dev     # start Postgres, apply migrations, run backend and frontend
+```
+
+Edit `.env` (and `frontend/.env.local`) after `make setup` creates them.
+
+| Command                       | What it does                                   |
+| ----------------------------- | ---------------------------------------------- |
+| `make backend`                | Run the FastAPI server with auto-reload        |
+| `make frontend`               | Run the Vite dev server                        |
+| `make db`                     | Start Postgres and wait until it is healthy    |
+| `make db-shell`               | Open `psql` inside the Postgres container      |
+| `make db-logs`                | Follow Postgres logs                           |
+| `make db-stop` / `make down`  | Stop Postgres / remove containers (data kept)  |
+| `make db-reset`               | Delete all local data, recreate, and migrate   |
+| `make migrate`                | Apply pending migrations                       |
+| `make migration m="message"`  | Autogenerate a new migration                   |
+| `make test` / `make lint`     | Run backend tests / lint backend and frontend  |
+| `make format`                 | Auto-fix and format backend code               |
+
+The API listens on `127.0.0.1:8000` by default; override with
+`make backend API_HOST=0.0.0.0 API_PORT=9000`.
