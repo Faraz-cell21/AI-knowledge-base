@@ -4,12 +4,14 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import select
 from test_documents import create_authenticated_user, create_knowledge_base, upload_text_document
 from test_ingestion import document_url, session_factory
 
+from app.core.config import settings
 from app.models.vector_cleanup import VectorCleanup
-from app.services import retrieval, vector_cleanup
+from app.services import groq, retrieval, vector_cleanup
 from app.services.embeddings import EMBEDDING_DIMENSION
 from app.services.ingestion import jobs
 
@@ -20,6 +22,7 @@ API = "/api/v1"
 def providers(monkeypatch):
     points = {}
     calls = []
+    completions = []
     state = {"source": 1, "fail_upsert": False, "fail_cleanup": False}
 
     def qdrant(request):
@@ -66,6 +69,35 @@ def providers(monkeypatch):
             points[point["id"]] = point
         return httpx.Response(503 if state["fail_upsert"] else 200)
 
+    def completion(request):
+        body = json.loads(request.content)
+        assert body["response_format"] == {"type": "json_object"}
+        prompt = json.loads(body["messages"][1]["content"])
+        completions.append(prompt)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "parts": [
+                                        {
+                                            "text": "The project is Atlas.",
+                                            "sources": [state["source"]],
+                                        }
+                                    ],
+                                }
+                            ),
+                        },
+                    }
+                ],
+                "usage": {"completion_tokens": 12},
+            },
+        )
+
     def qdrant_client():
         return httpx.AsyncClient(
             base_url="http://qdrant.test", transport=httpx.MockTransport(qdrant)
@@ -74,11 +106,17 @@ def providers(monkeypatch):
     def embed(texts):
         return [[1.0] + [0.0] * (EMBEDDING_DIMENSION - 1) for _ in texts]
 
+    monkeypatch.setattr(settings, "groq_api_key", SecretStr("test-key"))
     monkeypatch.setattr(jobs, "embed_texts", embed)
     monkeypatch.setattr(retrieval, "embed_texts", embed)
     for module in (jobs, retrieval, vector_cleanup):
         monkeypatch.setattr(module, "qdrant_client", qdrant_client)
-    return points, calls, state
+    monkeypatch.setattr(
+        groq,
+        "AsyncClient",
+        lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(completion), **kwargs),
+    )
+    return points, calls, completions, state
 
 
 def indexed_document(client, headers, base, content):
@@ -88,8 +126,8 @@ def indexed_document(client, headers, base, content):
     return response.json()
 
 
-def test_scoped_search(client, providers):
-    points, calls, _ = providers
+def test_scoped_search_and_grounded_conversation(client, providers):
+    points, calls, completions, state = providers
     owner = create_authenticated_user(client)
     outsider = create_authenticated_user(client, "outsider@example.com")
     base = create_knowledge_base(client, owner)
@@ -113,9 +151,36 @@ def test_scoped_search(client, providers):
     filtered = {**search, "document_ids": [foreign["id"]]}
     assert client.post(f"{API}/search", headers=owner, json=filtered).status_code == 404
 
+    response = client.post(f"{API}/conversations", headers=owner, json=scope)
+    assert response.status_code == 201
+    path = f"{API}/conversations/{response.json()['id']}"
+    question = {"content": "Who are you?"}
+    assert client.post(f"{path}/messages", headers=outsider, json=question).status_code == 404
+
+    request = {"content": "What project launches Monday?"}
+    state["source"] = 2
+    assert client.post(f"{path}/messages", headers=owner, json=request).status_code == 502
+    state["source"] = 1
+    response = client.post(f"{path}/messages", headers=owner, json=request)
+    assert response.status_code == 201, response.text
+    turn = response.json()
+    assert turn["user_message"]["sequence_number"] == 1
+    assistant = turn["assistant_message"]
+    assert assistant["sequence_number"] == 2
+    assert assistant["content"] == "The project is Atlas. [1]"
+    assert assistant["token_count"] == 12
+    assert assistant["citations"][0]["chunk_id"] == hit["chunk_id"]
+    assert assistant["citations"][0]["excerpt"] == hit["excerpt"]
+    assert "Apollo" not in json.dumps(completions[-1])
+    assert len(completions) == 2
+
+    new_question = {"content": "When does it launch?"}
+    assert client.post(f"{path}/messages", headers=owner, json=new_question).status_code == 201
+    assert completions[-1]["earlier_questions"] == [request["content"]]
+
 
 def test_vector_retry_replace_and_delete(client, providers):
-    points, _, state = providers
+    points, _, completions, state = providers
     owner = create_authenticated_user(client)
     base = create_knowledge_base(client, owner)
     state["fail_upsert"] = True
@@ -162,3 +227,15 @@ def test_vector_retry_replace_and_delete(client, providers):
     assert client.delete(url, headers=owner).status_code == 204
     asyncio.run(cleanup())
     assert points == {}
+
+    response = client.post(
+        f"{API}/conversations", headers=owner, json={"knowledge_base_ids": [base["id"]]}
+    )
+    response = client.post(
+        f"{API}/conversations/{response.json()['id']}/messages",
+        headers=owner,
+        json={"content": "What project is planned?"},
+    )
+    assert response.status_code == 201
+    assert response.json()["assistant_message"]["citations"] == []
+    assert completions == []

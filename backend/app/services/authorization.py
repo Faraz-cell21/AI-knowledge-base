@@ -3,6 +3,7 @@ from uuid import UUID
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.models.conversation import Conversation
 from app.models.document import Document
@@ -68,14 +69,17 @@ async def get_owned_conversation(
     session: AsyncSession,
     user_id: UUID,
     conversation_id: UUID,
+    *,
+    for_update: bool = False,
 ) -> Conversation:
-    result = await session.execute(
-        select(Conversation).where(
-            Conversation.id == conversation_id,
-            Conversation.user_id == user_id,
-        )
+    statement = (
+        select(Conversation)
+        .options(selectinload(Conversation.knowledge_bases))
+        .where(Conversation.id == conversation_id, Conversation.user_id == user_id)
     )
-    conversation = result.scalar_one_or_none()
+    if for_update:
+        statement = statement.with_for_update(of=Conversation)
+    conversation = await session.scalar(statement)
 
     if conversation is None:
         raise resource_not_found()

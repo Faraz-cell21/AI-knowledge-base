@@ -68,6 +68,16 @@ PostgreSQL checks ownership and current document status before returning
 excerpts and source locations. The development Qdrant service is available on
 `127.0.0.1:6333` and stores its index in a Docker volume.
 
+### Grounded chat and conversations
+
+Set `GROQ_API_KEY` in the root `.env` to enable generated answers.
+`GROQ_BASE_URL` and `GROQ_MODEL` select the endpoint and model; the example
+config uses `openai/gpt-oss-20b`. The model must support JSON responses. When evidence is available, the backend sends
+the question, recent user questions, and selected excerpts to Groq. It maps
+the returned citation IDs to saved chunk text and source locations. Answers
+abstain when the selected knowledge bases provide insufficient evidence.
+[Groq model documentation](https://console.groq.com/docs/model/openai/gpt-oss-20b)
+
 ## Requirements
 
 - Python 3.13

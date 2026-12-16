@@ -32,3 +32,7 @@ class SearchHit(Evidence):
 
 class SearchResponse(BaseModel):
     items: list[SearchHit]
+
+
+class Citation(Evidence):
+    number: int

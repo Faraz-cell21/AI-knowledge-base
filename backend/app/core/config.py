@@ -54,6 +54,10 @@ class Settings(BaseSettings):
     qdrant_collection: str = Field(pattern=r"^[a-zA-Z0-9_-]+$")
     qdrant_timeout_seconds: float = Field(default=10.0, gt=0)
     rag_dense_score_threshold: float = Field(default=0.45, ge=-1, le=1)
+    groq_api_key: SecretStr | None = None
+    groq_base_url: str
+    groq_model: str = Field(min_length=1)
+    groq_timeout_seconds: float = Field(default=25.0, gt=0)
 
     # Authentication
     auth_secret_key: SecretStr
