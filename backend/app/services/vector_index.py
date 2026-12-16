@@ -147,6 +147,7 @@ class VectorIndex:
         owner_id: UUID,
         knowledge_base_ids: list[UUID],
         document_ids: list[UUID],
+        query: str,
         embedding: list[float],
         limit: int,
     ) -> list[tuple[UUID, float]]:
@@ -165,8 +166,21 @@ class VectorIndex:
             "limit": limit,
             "score_threshold": settings.rag_dense_score_threshold,
         }
+        keyword = sparse_vector(query)
+        body = dense
+        if keyword["indices"]:
+            body = {
+                "prefetch": [
+                    dense,
+                    {"query": keyword, "using": "keyword", "filter": scope, "limit": limit},
+                ],
+                "query": {"fusion": "rrf"},
+                "filter": scope,
+                "limit": limit,
+            }
+
         response = await self._request(
-            "POST", "/points/query", json={**dense, "with_payload": False}
+            "POST", "/points/query", json={**body, "with_payload": False}
         )
         try:
             return [

@@ -106,8 +106,9 @@ def test_scoped_search(client, providers):
     assert hit["document_id"] == doc["id"]
     assert hit["sources"][0]["location"]["line"] == 1
     query = calls[-1]
-    assert query["using"] == "dense"
-    assert {"key": "knowledge_base_id", "match": {"any": [base["id"]]}} in query["filter"]["must"]
+    assert query["query"] == {"fusion": "rrf"}
+    assert {prefetch["using"] for prefetch in query["prefetch"]} == {"dense", "keyword"}
+    assert all(prefetch["filter"] == query["filter"] for prefetch in query["prefetch"])
     assert client.post(f"{API}/search", headers=outsider, json=search).status_code == 404
     filtered = {**search, "document_ids": [foreign["id"]]}
     assert client.post(f"{API}/search", headers=owner, json=filtered).status_code == 404

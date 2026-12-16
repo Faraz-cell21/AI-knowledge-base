@@ -13,9 +13,15 @@ from app.models.knowledge_base import KnowledgeBase
 from app.schemas.retrieval import SearchHit
 from app.services.authorization import resource_not_found
 from app.services.embeddings import EMBEDDING_MODEL, embed_texts
-from app.services.vector_index import VectorIndex, VectorIndexError, qdrant_client
+from app.services.vector_index import VectorIndex, VectorIndexError, qdrant_client, terms
 
 logger = logging.getLogger(__name__)
+
+STOP_WORDS = frozenset(
+    "a an and are as at be by can did do does for from had has have how i in is it its "
+    "me of on or our she that the their them there these they this those to was were "
+    "what when where which who why will with would you your".split()
+)
 
 
 async def resolve_knowledge_bases(
@@ -31,6 +37,38 @@ async def resolve_knowledge_bases(
     if len(owned) != len(requested):
         raise resource_not_found()
     return owned
+
+
+def _rerank(hits: list[SearchHit], query: str, limit: int) -> list[SearchHit]:
+    query_terms = set(terms(query)) - STOP_WORDS
+    ranked = []
+    for rank, hit in enumerate(hits):
+        text_terms = set(terms(hit.excerpt))
+        coverage = len(query_terms & text_terms) / max(1, len(query_terms))
+        # Preserve fused ordering while favoring chunks covering query terms.
+        score = 1 / (1 + rank / 10) + 0.35 * coverage
+        ranked.append((score, hit, text_terms))
+    ranked.sort(key=lambda item: item[0], reverse=True)
+
+    selected: list[SearchHit] = []
+    seen: list[tuple[UUID, set[str]]] = []
+    # Prefer source diversity, then fill remaining slots in ranked order.
+    deferred: list[SearchHit] = []
+    for _, hit, text_terms in ranked:
+        if any(
+            hit.document_id == document_id
+            and len(text_terms & other) / max(1, len(text_terms | other)) >= 0.85
+            for document_id, other in seen
+        ):
+            continue
+        if sum(item.document_id == hit.document_id for item in selected) >= 2:
+            deferred.append(hit)
+        else:
+            selected.append(hit)
+        seen.append((hit.document_id, text_terms))
+        if len(selected) == limit:
+            break
+    return (selected + deferred)[:limit]
 
 
 async def retrieve(
@@ -64,10 +102,11 @@ async def retrieve(
         logger.exception("Query embedding failed")
         raise HTTPException(status_code=503, detail="Search is temporarily unavailable.") from None
 
+    keyword_query = " ".join(term for term in terms(query) if term not in STOP_WORDS)
     try:
         async with qdrant_client() as client:
             candidates = await VectorIndex(client).search(
-                user_id, knowledge_base_ids, document_ids, embedding, limit
+                user_id, knowledge_base_ids, document_ids, keyword_query, embedding, limit * 4
             )
     except VectorIndexError:
         logger.warning("Vector search failed", exc_info=True)
@@ -104,4 +143,4 @@ async def retrieve(
                 score=score,
             )
         )
-    return hits
+    return _rerank(hits, query, limit)

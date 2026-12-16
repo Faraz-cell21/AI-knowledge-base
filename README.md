@@ -62,8 +62,8 @@ replacement and deletion enqueue cleanup in PostgreSQL, so the worker can retry
 Qdrant cleanup after an outage.
 
 `POST /api/v1/search` accepts `query`, `knowledge_base_ids`, and optionally
-`document_ids` and `limit`. It runs dense semantic search in Qdrant, scoped to
-the selected knowledge bases.
+`document_ids` and `limit`. It combines dense semantic search and sparse keyword
+search in Qdrant, then reranks results for term coverage and source diversity.
 PostgreSQL checks ownership and current document status before returning
 excerpts and source locations. The development Qdrant service is available on
 `127.0.0.1:6333` and stores its index in a Docker volume.
