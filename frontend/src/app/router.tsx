@@ -38,10 +38,10 @@ export const router = createBrowserRouter([
         path: "settings",
         element: <SettingsPage />,
       },
+      {
+        path: "*",
+        element: <NotFoundPage />,
+      },
     ],
-  },
-  {
-    path: "*",
-    element: <NotFoundPage />,
   },
 ]);

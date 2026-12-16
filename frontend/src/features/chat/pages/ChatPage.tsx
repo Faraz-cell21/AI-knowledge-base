@@ -1,12 +1,13 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, MessageSquare, Plus, Send } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { useLocation, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 
+import { EmptyState } from "../../../components/ui/EmptyState";
 import { ErrorText } from "../../../components/ui/ErrorText";
 import { PageHeader } from "../../../components/ui/PageHeader";
 import { buttonStyle, inputStyle, primaryStyle } from "../../../components/ui/controls";
-import { SignIn } from "../../auth/SignIn";
+import { WorkspaceAccess } from "../../auth/WorkspaceAccess";
 import { useWorkspaceSession } from "../../auth/useWorkspaceSession";
 import type { WorkspaceSession } from "../../auth/session";
 import { useKnowledgeBaseOptions } from "../../knowledge-bases/api";
@@ -109,19 +110,32 @@ function NewConversation({ session, onCreate }: { session: WorkspaceSession; onC
   });
   const items = bases.data?.pages.flatMap((page) => page.items) ?? [];
 
+  if (bases.isSuccess && items.length === 0) {
+    return (
+      <div className="p-4 sm:p-5">
+        <EmptyState icon={<MessageSquare size={23} />} title="Add sources to start chatting" description="Create a knowledge base and add documents. Once indexed, they can support answers, summaries, and comparisons." action={
+          <Link className={primaryStyle} to="/knowledge-bases">Go to knowledge bases</Link>
+        } />
+      </div>
+    );
+  }
+
   return (
     <form className="grid gap-5 p-5 sm:p-7" onSubmit={(event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
       create.mutate(String(new FormData(event.currentTarget).get("title")));
     }}>
-      <h2 className="flex items-center gap-2 text-lg font-semibold"><MessageSquare size={19} /> New conversation</h2>
+      <div>
+        <span className="mb-3 grid size-10 place-items-center rounded-xl bg-accent-soft text-accent-ink"><MessageSquare size={19} aria-hidden="true" /></span>
+        <h2 className="text-lg font-semibold">New conversation</h2>
+        <p className="mt-1 text-sm text-muted">Choose the collections Chat can use as sources.</p>
+      </div>
       <label className="grid gap-2 text-sm">Title
         <input className={inputStyle} name="title" maxLength={200} placeholder="New conversation" />
       </label>
       <fieldset className="grid gap-2">
         <legend className="mb-2 flex items-center gap-2 text-sm"><BookOpen size={16} /> Knowledge bases</legend>
         {bases.isPending && <p className="text-sm text-muted">Loading knowledge bases…</p>}
-        {bases.isSuccess && items.length === 0 && <p className="text-sm text-muted">Create a knowledge base and upload documents before starting a conversation.</p>}
         {items.map((base) => (
           <label className="flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-sm" key={base.id}>
             <input type="checkbox" className="accent-brand" checked={selected.includes(base.id)} disabled={create.isPending || (selected.length >= 25 && !selected.includes(base.id))} onChange={(event) => {
@@ -234,7 +248,9 @@ function ConversationView({ session, id, summaryDocument, onChange, onDelete }: 
       <div className="grid flex-1 content-start gap-4 p-4 sm:p-6">
         <ErrorText error={history.error} />
         {history.isPending && <p className="text-sm text-muted">Loading messages…</p>}
-        {history.isSuccess && messages.length === 0 && <p className="text-sm text-muted">Ask a question about the selected knowledge bases.</p>}
+        {history.isSuccess && messages.length === 0 && (
+          <EmptyState icon={<MessageSquare size={23} />} title="Start with a question" description="Ask about a specific detail, or choose a task below to summarize or compare indexed documents." />
+        )}
         {history.hasNextPage && <button className={`${buttonStyle} justify-self-center`} disabled={history.isFetching} onClick={() => void history.fetchNextPage()}>Load earlier messages</button>}
         {messages.map((message) => <ChatMessage key={message.id} message={message} />)}
         {send.isPending && <p role="status" className="text-sm text-brand">Finding sources and preparing an answer…</p>}
@@ -323,12 +339,13 @@ function ChatWorkspace({ session }: { session: WorkspaceSession }) {
   return (
     <>
       <PageHeader title="Chat" description="Ask questions across your documents and check the cited sources." />
-      <div className="grid gap-4 lg:grid-cols-[16rem_minmax(0,1fr)]">
+      <div className="grid gap-4 md:grid-cols-[minmax(11rem,1fr)_minmax(0,3fr)]">
         <aside className="self-start panel p-3">
-          <button className={`${buttonStyle} w-full`} onClick={() => setActive(null)}><Plus size={17} /> New conversation</button>
+          <button className={`${primaryStyle} w-full`} onClick={() => setActive(null)}><Plus size={17} aria-hidden="true" /> New conversation</button>
           <nav aria-label="Conversation history" className="mt-3 grid gap-1">
             {conversations.isPending && <p className="p-2 text-sm text-muted">Loading conversations…</p>}
             <ErrorText error={conversations.error} />
+            {conversations.isSuccess && conversations.data.pages.every((page) => page.items.length === 0) && <p className="p-2 text-sm text-muted">Your conversations will appear here.</p>}
             {conversations.data?.pages.flatMap((page) => page.items).map((item) => (
               <button key={item.id} aria-current={active === item.id ? "true" : undefined} className={`break-words rounded-md px-3 py-2 text-left text-sm ${active === item.id ? "bg-brand-soft font-medium text-brand" : "text-body hover:bg-subtle"}`} onClick={() => setActive(item.id)}>{item.title}</button>
             ))}
@@ -351,7 +368,11 @@ export function ChatPage() {
   return (
     <>
       <PageHeader title="Chat" description="Ask questions across your documents and check the cited sources." />
-      <SignIn onSignIn={setSession} />
+      <WorkspaceAccess icon={MessageSquare} title="Ask your documents" onSignIn={setSession} features={[
+        "Ask questions across one or more knowledge bases.",
+        "Summarize one document or compare up to four indexed files.",
+        "Open a citation to read the excerpt that supports an answer.",
+      ]} />
     </>
   );
 }

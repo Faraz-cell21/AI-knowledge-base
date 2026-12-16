@@ -6,5 +6,6 @@ export function useWorkspaceSession() {
   return useOutletContext<{
     session: WorkspaceSession | null;
     setSession: (session: WorkspaceSession | null) => void;
+    signOut: () => void;
   }>();
 }

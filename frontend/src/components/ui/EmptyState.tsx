@@ -14,8 +14,8 @@ export function EmptyState({
   action,
 }: EmptyStateProps) {
   return (
-    <div className="flex min-h-48 flex-col items-center justify-center rounded-lg border border-dashed border-edge bg-surface px-5 py-8 text-center">
-      <div className="mb-3 text-brand">
+    <div className="flex min-h-56 flex-col items-center justify-center rounded-xl border border-dashed border-edge bg-nav px-5 py-8 text-center">
+      <div aria-hidden="true" className="mb-4 grid size-12 place-items-center rounded-xl bg-accent-soft text-accent-ink">
         {icon}
       </div>
 

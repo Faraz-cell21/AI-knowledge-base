@@ -4,11 +4,11 @@ interface StatusBadgeProps {
 }
 
 const styles: Record<StatusBadgeProps["status"], string> = {
-  success: "border-brand bg-brand text-white",
+  success: "border-transparent bg-brand-soft text-brand",
   warning: "border-transparent bg-warn-soft text-warn",
   error: "border-transparent bg-danger-soft text-danger",
   neutral: "border-line bg-surface text-body",
-  progress: "border-transparent bg-brand-soft text-brand",
+  progress: "border-transparent bg-accent-soft text-accent-ink",
 };
 
 export function StatusBadge({ status, children }: StatusBadgeProps) {

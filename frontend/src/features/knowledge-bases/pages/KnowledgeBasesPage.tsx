@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Boxes, Plus } from "lucide-react";
+import { Boxes, Plus, Search } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 
@@ -11,7 +11,7 @@ import { QueryError } from "../../../components/ui/QueryError";
 import { buttonStyle, inputStyle, primaryStyle } from "../../../components/ui/controls";
 import { json } from "../../../lib/api";
 import type { Page } from "../../../types/api";
-import { SignIn } from "../../auth/SignIn";
+import { WorkspaceAccess } from "../../auth/WorkspaceAccess";
 import type { WorkspaceSession } from "../../auth/session";
 import { useWorkspaceSession } from "../../auth/useWorkspaceSession";
 import type { KnowledgeBase } from "../api";
@@ -97,28 +97,40 @@ function KnowledgeBaseList({ session }: { session: WorkspaceSession }) {
               <Boxes size={17} aria-hidden="true" /> Collections
               {bases.data && <span className="text-xs font-normal text-muted">({bases.data.total.toLocaleString()})</span>}
             </h2>
-            <input type="search" aria-label="Search knowledge bases" placeholder="Search by name" value={search} className={`${inputStyle} max-w-56`} maxLength={150} onChange={(event) => {
-              setSearch(event.target.value);
-              setPage(1);
-            }} />
+            <div className="relative w-56 max-w-full">
+              <Search size={16} aria-hidden="true" className="pointer-events-none absolute top-3 left-3 text-muted" />
+              <input type="search" aria-label="Search knowledge bases" placeholder="Search by name" value={search} className={`${inputStyle} pl-9`} maxLength={150} onChange={(event) => {
+                setSearch(event.target.value);
+                setPage(1);
+              }} />
+            </div>
           </div>
           <ErrorText error={remove.error} />
           {bases.isPending && <p role="status" className="text-sm text-muted">Loading knowledge bases…</p>}
           {bases.error && <QueryError error={bases.error} retry={() => void bases.refetch()} />}
           {bases.data && <>
             {bases.data.items.length === 0 ? (
-              <EmptyState icon={<Boxes size={26} />} title={search.trim() ? "No matching knowledge bases" : "No knowledge bases on this page"} description={search.trim() ? "Try a different name." : "Create a knowledge base to start uploading documents."} />
+              <EmptyState icon={<Boxes size={23} />} title={search.trim() ? "No matching knowledge bases" : page === 1 ? "No knowledge bases yet" : "No knowledge bases on this page"} description={search.trim() ? "Try a different name or clear your search." : "Create a collection for a project or topic, then add its documents."} action={
+                search.trim() ? (
+                  <button className={buttonStyle} onClick={() => { setSearch(""); setPage(1); }}>Clear search</button>
+                ) : page === 1 && editor === undefined && (
+                  <button className={primaryStyle} disabled={remove.isPending} onClick={() => setEditor(null)}><Plus size={16} aria-hidden="true" /> New knowledge base</button>
+                )
+              } />
             ) : (
-              <ul className="divide-y divide-line border-t border-line">
+              <ul className="grid gap-3 lg:grid-cols-2">
                 {bases.data.items.map((base) => (
-                  <li key={base.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 py-3">
-                    <div className="min-w-0 flex-1 basis-48">
-                      <h3 className="text-sm font-medium">
-                        <Link className="hover:text-brand hover:underline [overflow-wrap:anywhere]" to={`/documents?base=${base.id}`}>{base.name}</Link>
-                      </h3>
-                      {base.description && <p className="mt-1 whitespace-pre-wrap text-[13px] text-muted [overflow-wrap:anywhere]">{base.description}</p>}
+                  <li key={base.id} className="flex min-w-0 flex-col gap-4 rounded-xl border border-line bg-nav p-4">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-ink"><Boxes size={18} aria-hidden="true" /></span>
+                      <div className="min-w-0">
+                        <h3 className="font-semibold">
+                          <Link className="hover:text-brand hover:underline [overflow-wrap:anywhere]" to={`/documents?base=${base.id}`}>{base.name}</Link>
+                        </h3>
+                        {base.description && <p className="mt-1 whitespace-pre-wrap text-sm text-muted [overflow-wrap:anywhere]">{base.description}</p>}
+                      </div>
                     </div>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="mt-auto flex flex-wrap gap-2">
                       <Link className={buttonStyle} to={`/documents?base=${base.id}`}>View documents</Link>
                       <button className={buttonStyle} aria-label={`Edit ${base.name}`} disabled={editor !== undefined || remove.isPending} onClick={() => setEditor(base)}>Edit</button>
                       <button className={`${buttonStyle} text-danger`} aria-label={`Delete ${base.name}`} disabled={editor !== undefined || remove.isPending} onClick={() => {
@@ -143,7 +155,11 @@ export function KnowledgeBasesPage() {
   return (
     <>
       <PageHeader title="Knowledge bases" description="Group related documents into collections." />
-      <SignIn onSignIn={setSession} />
+      <WorkspaceAccess icon={Boxes} title="Keep related sources together" onSignIn={setSession} features={[
+        "Create a collection for each project or topic.",
+        "Search collections by name and open their document libraries.",
+        "Choose which collections to use in a conversation.",
+      ]} />
     </>
   );
 }

@@ -7,7 +7,7 @@ import { PageHeader } from "../../../components/ui/PageHeader";
 import { QueryError } from "../../../components/ui/QueryError";
 import { buttonStyle } from "../../../components/ui/controls";
 import { json } from "../../../lib/api";
-import { SignIn } from "../../auth/SignIn";
+import { WorkspaceAccess } from "../../auth/WorkspaceAccess";
 import type { WorkspaceSession } from "../../auth/session";
 import { useWorkspaceSession } from "../../auth/useWorkspaceSession";
 import { documentsPath, fileBody, formatDate, formatSize, isProcessing, type DocumentRecord } from "../api";
@@ -93,11 +93,14 @@ function DocumentDetail({ session, baseId, documentId }: {
         {record && !detail.error && (
           <>
             <section className="grid gap-4 panel p-5">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <h2 className="min-w-0 text-lg font-semibold [overflow-wrap:anywhere]">{record.original_filename}</h2>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent-ink"><FileText size={20} aria-hidden="true" /></span>
+                  <h2 className="min-w-0 text-lg font-semibold [overflow-wrap:anywhere]">{record.original_filename}</h2>
+                </div>
                 <DocumentStatusBadge status={record.status} />
               </div>
-              <dl className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              <dl className="grid gap-4 rounded-xl border border-line bg-nav p-4 sm:grid-cols-2 xl:grid-cols-3">
                 {metadata.map(([label, value]) => (
                   <div key={label} className="min-w-0">
                     <dt className="text-xs text-muted">{label}</dt>
@@ -148,7 +151,11 @@ export function DocumentDetailPage() {
   return (
     <>
       <PageHeader title="Document details" description="Sign in to review this document." />
-      <SignIn onSignIn={setSession} />
+      <WorkspaceAccess icon={FileText} title="Inspect a document" onSignIn={setSession} features={[
+        "Check processing status and document details.",
+        "Review extracted content when indexing is complete.",
+        "Download the original file from your library.",
+      ]} />
     </>
   );
 }

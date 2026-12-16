@@ -9,7 +9,7 @@ import { Pagination } from "../../../components/ui/Pagination";
 import { QueryError } from "../../../components/ui/QueryError";
 import { buttonStyle, inputStyle, primaryStyle } from "../../../components/ui/controls";
 import type { Page } from "../../../types/api";
-import { SignIn } from "../../auth/SignIn";
+import { WorkspaceAccess } from "../../auth/WorkspaceAccess";
 import type { WorkspaceSession } from "../../auth/session";
 import { useWorkspaceSession } from "../../auth/useWorkspaceSession";
 import { useKnowledgeBaseOptions, type KnowledgeBase } from "../../knowledge-bases/api";
@@ -75,7 +75,14 @@ function DocumentList({ session, baseId, scope, startWithUpload }: {
       {documents.data && (
         <>
           {documents.data.items.length === 0 ? (
-            <EmptyState icon={<FileText size={26} />} title={page === 1 ? "No documents yet" : "No documents on this page"} description="Upload a file to add it to this knowledge base." />
+            <EmptyState icon={<FileText size={23} />} title={page === 1 ? "No documents yet" : "No documents on this page"} description="Add a file to this collection. It becomes available in Chat once it’s indexed." action={
+              page === 1 && !showUpload && (
+                <button className={primaryStyle} aria-controls={uploadId} onClick={() => {
+                  setShowUpload(true);
+                  requestAnimationFrame(() => document.getElementById(uploadId)?.querySelector("input")?.focus());
+                }}><Upload size={16} aria-hidden="true" /> Upload document</button>
+              )
+            } />
           ) : (
             <div role="region" aria-label="Document results" tabIndex={0} className="overflow-x-auto focus-visible:-outline-offset-2">
               <table aria-label="Documents" className="w-full text-left text-[13px]">
@@ -87,7 +94,7 @@ function DocumentList({ session, baseId, scope, startWithUpload }: {
                 <tbody className="divide-y divide-line">
                   {documents.data.items.map((document) => (
                     <tr key={document.id} className="hover:bg-nav">
-                      <th scope="row" className="min-w-40 px-2 py-2 font-medium">
+                      <th scope="row" className="min-w-40 px-2 py-3.5 font-medium">
                         <Link className="hover:text-brand hover:underline [overflow-wrap:anywhere]" to={documentLink(document)}>{document.original_filename}</Link>
                         {document.error_message && <p className="mt-1 text-xs font-normal text-danger [overflow-wrap:anywhere]">{document.error_message}</p>}
                       </th>
@@ -153,8 +160,8 @@ function DocumentsWorkspace({ session }: { session: WorkspaceSession }) {
       {selected.isEnabled && selected.isPending && <p role="status" className="text-sm text-muted">Loading selected knowledge base…</p>}
       {selected.error && <QueryError error={selected.error} retry={() => void selected.refetch()} />}
       {bases.isSuccess && !baseId && (
-        <EmptyState icon={<FileText size={26} />} title="Create a knowledge base first" description="Documents belong to a knowledge base." action={
-          <Link className={primaryStyle} to="/knowledge-bases">Manage knowledge bases</Link>
+        <EmptyState icon={<FileText size={23} />} title="Create a knowledge base first" description="Set up a collection to hold the files you want to upload." action={
+          <Link className={primaryStyle} to="/knowledge-bases">Go to knowledge bases</Link>
         } />
       )}
       {validBase && (
@@ -169,7 +176,13 @@ export function DocumentsPage() {
   return (
     <>
       <PageHeader title="Documents" description="Upload files and track their processing status." />
-      {session ? <DocumentsWorkspace key={session.id} session={session} /> : <SignIn onSignIn={setSession} />}
+      {session ? <DocumentsWorkspace key={session.id} session={session} /> : (
+        <WorkspaceAccess icon={FileText} title="From files to searchable sources" onSignIn={setSession} features={[
+          "Upload PDFs, Office files, text, and supported images.",
+          "Track processing and open extracted content once indexing is complete.",
+          "Download originals or open an indexed document in Chat for a summary.",
+        ]} />
+      )}
     </>
   );
 }

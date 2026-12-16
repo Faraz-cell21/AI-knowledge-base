@@ -21,7 +21,7 @@ export function FileForm({ label, inputLabel, onFile, pending, disabled, error }
   }
 
   return (
-    <form className="grid gap-3 panel p-5" onSubmit={submit}>
+    <form className="grid gap-3 rounded-xl border border-line bg-nav p-5" onSubmit={submit}>
       <label className="grid gap-2 text-sm font-medium">
         {inputLabel}
         <input type="file" name="file" accept={acceptedFiles} required disabled={pending || disabled} className="block w-full min-w-0 text-sm text-body file:mr-3 file:rounded-lg file:border-0 file:bg-subtle file:px-3 file:py-2 file:text-ink" />
