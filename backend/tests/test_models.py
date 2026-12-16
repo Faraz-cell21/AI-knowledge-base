@@ -7,6 +7,7 @@ def test_all_domain_tables_are_registered() -> None:
         "users",
         "knowledge_bases",
         "documents",
+        "document_chunks",
         "ingestion_jobs",
         "conversations",
         "conversation_knowledge_bases",

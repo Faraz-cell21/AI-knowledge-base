@@ -17,12 +17,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import get_current_active_user
 from app.db.dependencies import get_db_session
 from app.models.user import User
-from app.schemas.document import DocumentList, DocumentRead
+from app.schemas.document import DocumentChunkList, DocumentList, DocumentRead
 from app.services.document_storage import resolve_storage_path
 from app.services.documents import (
     delete_document,
     get_document,
     get_document_extraction,
+    list_document_chunks,
     list_documents,
     replace_document,
     retry_document_ingestion,
@@ -182,6 +183,24 @@ async def get_content(
         user_id=current_user.id,
         knowledge_base_id=knowledge_base_id,
         document_id=document_id,
+    )
+
+
+@router.get(
+    "/{document_id}/chunks",
+    response_model=DocumentChunkList,
+    response_model_exclude_none=True,
+)
+async def get_chunks(
+    knowledge_base_id: UUID,
+    document_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    current_user: Annotated[User, Depends(get_current_active_user)],
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> dict:
+    return await list_document_chunks(
+        session, current_user.id, knowledge_base_id, document_id, page, page_size
     )
 
 

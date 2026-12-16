@@ -16,8 +16,18 @@ from test_documents import (
 )
 
 from app.db.dependencies import get_db_session
-from app.services.ingestion.content import ExtractedContent, ExtractionError
-from app.services.ingestion.jobs import claim_next_job, finish_job, process_next_job
+from app.services.ingestion.chunking import MAX_CHUNK_CHARACTERS, chunk_content
+from app.services.ingestion.content import (
+    ContentBuilder,
+    ExtractionError,
+    SourceLocation,
+)
+from app.services.ingestion.jobs import (
+    IngestionResult,
+    claim_next_job,
+    finish_job,
+    process_next_job,
+)
 from app.services.ingestion.pipeline import extract_document
 
 
@@ -191,12 +201,98 @@ def test_worker_extracts_uploaded_document(client):
     assert asyncio.run(process_next_job(session_factory(client)))
     assert not asyncio.run(process_next_job(session_factory(client)))
 
-    assert client.get(url, headers=headers).json()["status"] == "completed"
+    current = client.get(url, headers=headers).json()
+    assert current["status"] == "completed"
+    assert current["chunk_count"] == 1
     content = client.get(f"{url}/content", headers=headers)
     assert content.status_code == 200
     assert content.json()["units"] == [
         {"text": "Document content for testing.", "source": {"line": 1}, "ocr": False}
     ]
+    chunks = client.get(f"{url}/chunks", headers=headers)
+    assert chunks.status_code == 200
+    chunk = chunks.json()["items"][0]
+    assert chunk["text"] == "Document content for testing."
+    assert chunk["chunk_index"] == 0
+    assert chunk["metadata"]["filename"] == "notes.txt"
+    assert chunk["metadata"]["sources"][0]["location"] == {"line": 1}
+
+
+def test_chunking_prose_bounds_overlap_and_source_offsets():
+    builder = ContentBuilder("pdf")
+    text = " ".join(f"word{i:03d}" for i in range(400))
+    builder.add(text, SourceLocation(page=1), ocr=True, ocr_confidence=87.5)
+    builder.add("Second page", SourceLocation(page=2))
+
+    chunks = chunk_content(builder.content)
+
+    assert len(chunks) >= 4
+    preceding_end = 0
+    for chunk in chunks[:-1]:
+        (source,) = chunk.sources
+        assert 0 < len(chunk.text) <= MAX_CHUNK_CHARACTERS
+        assert source.location.page == 1
+        assert source.ocr
+        assert source.ocr_confidence == 87.5
+        assert text[source.start_offset : source.end_offset] == chunk.text
+        assert source.start_offset <= preceding_end < source.end_offset
+        preceding_end = source.end_offset
+    assert preceding_end == len(text)
+    assert chunks[-1].text == "Second page"
+    assert chunks[-1].sources[0].location.page == 2
+
+
+def test_chunking_keeps_rows_together_and_tracks_oversize_rows():
+    builder = ContentBuilder("xlsx")
+    rows = ["a" * 700, "b" * 700, "c" * 1800, "d" * 100]
+    for row, text in enumerate(rows, start=1):
+        builder.add_row([text], SourceLocation(sheet="Inventory", table=1, row=row))
+    builder.add_row(["other"], SourceLocation(sheet="Archive", table=1, row=1))
+
+    chunks = chunk_content(builder.content)
+
+    assert chunks[0].text == rows[0]
+    assert chunks[1].text == rows[1]
+    assert max(len(chunk.text) for chunk in chunks) == MAX_CHUNK_CHARACTERS
+    row_parts = [
+        rows[2][source.start_offset : source.end_offset]
+        for chunk in chunks
+        for source in chunk.sources
+        if source.location.sheet == "Inventory" and source.location.row == 3
+    ]
+    assert "".join(row_parts) == rows[2]
+    assert chunks[-1].text == "other"
+
+
+def test_chunk_listing_paginates_and_respects_ownership_and_replacement(client):
+    headers = create_authenticated_user(client)
+    other_headers = create_authenticated_user(client, "other@example.com")
+    knowledge_base = create_knowledge_base(client, headers)
+    document = upload_text_document(
+        client, headers, knowledge_base["id"], content=b"a" * 2400
+    ).json()
+    url = document_url(knowledge_base, document)
+    assert client.get(f"{url}/chunks", headers=headers).status_code == 409
+
+    assert asyncio.run(process_next_job(session_factory(client)))
+    response = client.get(f"{url}/chunks?page=2&page_size=1", headers=headers)
+    assert response.status_code == 200
+    assert response.json()["total"] == 3
+    assert response.json()["items"][0]["chunk_index"] == 1
+    assert client.get(f"{url}/chunks", headers=other_headers).status_code == 404
+
+    replaced = client.put(
+        url,
+        headers=headers,
+        files={"file": ("new.txt", b"Replacement content.", "text/plain")},
+    )
+    assert replaced.json()["chunk_count"] == 0
+    assert client.get(f"{url}/chunks", headers=headers).status_code == 409
+
+    assert asyncio.run(process_next_job(session_factory(client)))
+    chunks = client.get(f"{url}/chunks", headers=headers).json()
+    assert chunks["total"] == 1
+    assert chunks["items"][0]["text"] == "Replacement content."
 
 
 def test_retryable_error_requeues_job(client):
@@ -248,6 +344,8 @@ def test_result_for_replaced_document_is_discarded(client):
     )
     assert replaced.status_code == 200
 
-    stale = ExtractedContent(parser="text", units=[], metadata={}, warnings=[])
+    builder = ContentBuilder("text")
+    builder.add("Stale content.", SourceLocation(line=1))
+    stale = IngestionResult(builder.content, chunk_content(builder.content))
     assert not finish(client, claimed, stale)
     assert client.get(url, headers=headers).json()["status"] == "queued"

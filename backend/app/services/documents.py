@@ -3,11 +3,12 @@ from math import ceil
 from uuid import UUID
 
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.document import Document
+from app.models.document_chunk import DocumentChunk
 from app.models.enums import DocumentStatus, IngestionJobStatus
 from app.models.ingestion_job import IngestionJob
 from app.services.authorization import (
@@ -232,6 +233,7 @@ async def replace_document(
         document.document_metadata = {}
         document.extracted_content = None
 
+        await session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document.id))
         session.add(_create_ingestion_job(document))
 
         await session.commit()
@@ -300,6 +302,44 @@ async def get_document_extraction(
         )
 
     return ExtractedContent.model_validate(document.extracted_content)
+
+
+async def list_document_chunks(
+    session: AsyncSession,
+    user_id: UUID,
+    knowledge_base_id: UUID,
+    document_id: UUID,
+    page: int = 1,
+    page_size: int = 20,
+) -> dict:
+    # Keep the document version and total stable while reading its chunk rows.
+    document = await get_document(session, user_id, knowledge_base_id, document_id, for_update=True)
+    if document.status != DocumentStatus.COMPLETED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Chunks are not available while the document is {document.status}.",
+        )
+
+    start = (page - 1) * page_size
+    items = []
+    if start < document.chunk_count:
+        rows = await session.scalars(
+            select(DocumentChunk)
+            .where(
+                DocumentChunk.document_id == document.id,
+                DocumentChunk.chunk_index >= start,
+                DocumentChunk.chunk_index < start + page_size,
+            )
+            .order_by(DocumentChunk.chunk_index)
+        )
+        items = list(rows)
+    return {
+        "items": items,
+        "total": document.chunk_count,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": ceil(document.chunk_count / page_size),
+    }
 
 
 async def retry_document_ingestion(

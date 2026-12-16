@@ -2,15 +2,18 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, delete, func, insert, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.document import Document
+from app.models.document_chunk import DocumentChunk
 from app.models.enums import DocumentStatus, IngestionJobStatus
 from app.models.ingestion_job import IngestionJob
 from app.services.document_storage import resolve_storage_path
+from app.services.ingestion.chunking import ChunkMetadata, TextChunk, chunk_content
 from app.services.ingestion.content import ExtractedContent, ExtractionError
 from app.services.ingestion.pipeline import extract_document
 
@@ -28,6 +31,24 @@ class Claim:
     token: str
     storage_key: str
     extension: str
+    extracted_content: dict[str, Any] | None = None
+
+
+@dataclass(slots=True)
+class IngestionResult:
+    content: ExtractedContent
+    chunks: list[TextChunk]
+
+
+def _ingest(claim: Claim) -> IngestionResult:
+    if claim.extracted_content is None:
+        content = extract_document(resolve_storage_path(claim.storage_key), claim.extension)
+    else:
+        content = ExtractedContent.model_validate(claim.extracted_content)
+    chunks = chunk_content(content)
+    if not chunks:
+        raise ExtractionError("No readable content was found in the document.")
+    return IngestionResult(content, chunks)
 
 
 async def claim_next_job(session: AsyncSession) -> Claim | None:
@@ -80,13 +101,20 @@ async def claim_next_job(session: AsyncSession) -> Claim | None:
     job.error_message = None
     document.status = DocumentStatus.PROCESSING
     document.error_message = None
-    return Claim(document.id, job.id, token, document.storage_key, document.file_extension)
+    return Claim(
+        document.id,
+        job.id,
+        token,
+        document.storage_key,
+        document.file_extension,
+        document.extracted_content,
+    )
 
 
 async def finish_job(
     session: AsyncSession,
     claim: Claim,
-    outcome: ExtractedContent | ExtractionError,
+    outcome: IngestionResult | ExtractionError,
 ) -> bool:
     document = await session.get(Document, claim.document_id, with_for_update=True)
     if document is None or document.storage_key != claim.storage_key:
@@ -98,15 +126,38 @@ async def finish_job(
 
     now = datetime.now(UTC)
 
-    if isinstance(outcome, ExtractedContent):
+    if isinstance(outcome, IngestionResult):
+        content = outcome.content
+        await session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document.id))
+        await session.execute(
+            insert(DocumentChunk),
+            [
+                {
+                    "document_id": document.id,
+                    "chunk_index": index,
+                    "text": chunk.text,
+                    "chunk_metadata": ChunkMetadata(
+                        parser=content.parser,
+                        filename=document.original_filename,
+                        mime_type=document.mime_type,
+                        title=content.metadata.get("title"),
+                        character_count=len(chunk.text),
+                        ocr=any(source.ocr for source in chunk.sources),
+                        sources=chunk.sources,
+                    ).model_dump(mode="json", exclude_none=True),
+                }
+                for index, chunk in enumerate(outcome.chunks)
+            ],
+        )
         job.status = IngestionJobStatus.COMPLETED
         job.completed_at = now
         job.error_message = None
         document.status = DocumentStatus.COMPLETED
         document.error_message = None
-        document.page_count = outcome.page_count
-        document.document_metadata = dict(outcome.metadata)
-        document.extracted_content = outcome.model_dump(mode="json", exclude_none=True)
+        document.page_count = content.page_count
+        document.chunk_count = len(outcome.chunks)
+        document.document_metadata = dict(content.metadata)
+        document.extracted_content = content.model_dump(mode="json", exclude_none=True)
         return True
 
     message = str(outcome)
@@ -128,7 +179,7 @@ async def finish_job(
 
 
 async def process_next_job(session_factory: async_sessionmaker[AsyncSession]) -> bool:
-    """Claim, extract and record one queued job. Returns False when nothing was claimed."""
+    """Claim and process one queued job. Returns False when nothing was claimed."""
     async with session_factory() as session:
         claim = await claim_next_job(session)
         await session.commit()
@@ -136,17 +187,13 @@ async def process_next_job(session_factory: async_sessionmaker[AsyncSession]) ->
     if claim is None:
         return False
 
-    path = resolve_storage_path(claim.storage_key)
-
     try:
-        outcome: ExtractedContent | ExtractionError = await asyncio.to_thread(
-            extract_document, path, claim.extension
-        )
+        outcome: IngestionResult | ExtractionError = await asyncio.to_thread(_ingest, claim)
     except ExtractionError as error:
         outcome = error
     except Exception:
-        logger.exception("Unexpected failure while extracting document %s", claim.document_id)
-        outcome = ExtractionError("An unexpected error occurred during extraction.", retryable=True)
+        logger.exception("Unexpected failure while ingesting document %s", claim.document_id)
+        outcome = ExtractionError("An unexpected error occurred during ingestion.", retryable=True)
 
     async with session_factory() as session:
         recorded = await finish_job(session, claim, outcome)

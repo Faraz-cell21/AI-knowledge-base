@@ -24,7 +24,20 @@ Retrieval-Augmented Generation (RAG).
 
 ## Development status
 
-Currently setting up the development environment and infrastructure.
+Uploaded documents are extracted, split into chunks, and stored with source
+locations and OCR metadata. Each document reports its `chunk_count`. Owners can
+inspect the chunks through
+`GET /api/v1/knowledge-bases/{knowledge_base_id}/documents/{document_id}/chunks`
+using the `page` and `page_size` query parameters.
+
+Chunks are capped at 1,200 characters, with up to 150 characters of overlap for
+prose. Chunk indexes and source unit indexes are zero-based. Source offsets are
+character offsets into the corresponding normalized unit returned by the
+document's `/content` endpoint, with exclusive end offsets.
+
+The chunk migration queues documents with saved extractions. Keep the ingestion
+worker running after `make migrate` so those documents are chunked from the
+saved text.
 
 ## Requirements
 
