@@ -124,7 +124,7 @@ class Document(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     document_metadata: Mapped[dict[str, Any]] = mapped_column(
         "metadata",
-        MutableDict.as_mutable(PortableJSONB),
+        MutableDict.as_mutable(PortableJSONB.copy()),
         default=dict,
         nullable=False,
     )

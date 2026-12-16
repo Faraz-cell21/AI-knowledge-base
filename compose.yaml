@@ -37,5 +37,14 @@ services:
       timeout: 3s
       retries: 5
 
+  qdrant:
+    image: qdrant/qdrant:v1.15.5
+    restart: unless-stopped
+    ports:
+      - "${QDRANT_BIND_ADDRESS:?QDRANT_BIND_ADDRESS must be set}:${QDRANT_PORT:?QDRANT_PORT must be set}:6333"
+    volumes:
+      - qdrant_data:/qdrant/storage
+
 volumes:
   postgres_data:
+  qdrant_data:

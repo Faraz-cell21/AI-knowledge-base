@@ -76,14 +76,14 @@ class Message(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     citations: Mapped[list[dict[str, Any]]] = mapped_column(
-        MutableList.as_mutable(PortableJSONB),
+        MutableList.as_mutable(PortableJSONB.copy()),
         default=list,
         nullable=False,
     )
 
     message_metadata: Mapped[dict[str, Any]] = mapped_column(
         "metadata",
-        MutableDict.as_mutable(PortableJSONB),
+        MutableDict.as_mutable(PortableJSONB.copy()),
         default=dict,
         nullable=False,
     )

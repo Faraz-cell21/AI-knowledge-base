@@ -3,7 +3,7 @@
 A production-style, multi-user document intelligence platform powered by
 Retrieval-Augmented Generation (RAG).
 
-## Planned capabilities
+## Capabilities
 
 - Upload and manage documents across multiple knowledge bases.
 - Extract content from common document formats, including scanned PDFs.
@@ -52,11 +52,21 @@ Use `EMBEDDING_CACHE_DIR` and `EMBEDDING_BATCH_SIZE` in `.env` to change the cac
 location or batch size. Set `HF_HUB_OFFLINE=1` in the worker environment to use
 only cached model files.
 
-The embedding migration queues completed documents with saved extractions for
-backfill. Keep the worker running after `make migrate` so it can embed those
-documents using their saved text. An embedding failure follows the ingestion
-retry policy, and a document completes only after all its chunk vectors have
-been saved.
+### Qdrant indexing and retrieval
+
+The ingestion worker marks a document complete after saving the chunk data to
+PostgreSQL and indexing the chunks in Qdrant. The migration queues previously
+completed documents with saved extractions so the worker can backfill the
+index. An indexing failure follows the ingestion retry policy. Document
+replacement and deletion enqueue cleanup in PostgreSQL, so the worker can retry
+Qdrant cleanup after an outage.
+
+`POST /api/v1/search` accepts `query`, `knowledge_base_ids`, and optionally
+`document_ids` and `limit`. It runs dense semantic search in Qdrant, scoped to
+the selected knowledge bases.
+PostgreSQL checks ownership and current document status before returning
+excerpts and source locations. The development Qdrant service is available on
+`127.0.0.1:6333` and stores its index in a Docker volume.
 
 ## Requirements
 
@@ -73,7 +83,7 @@ Common tasks are wrapped in the root `Makefile`. Run `make` to list them all.
 
 ```bash
 make setup   # create .env files, backend venv, and install all dependencies
-make dev     # start Postgres and Redis, migrate, run backend, worker and frontend
+make dev     # start Postgres, Redis and Qdrant, migrate, run the app and worker
 ```
 
 Edit `.env` (and `frontend/.env.local`) after `make setup` creates them.

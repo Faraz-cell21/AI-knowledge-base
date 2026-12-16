@@ -3,7 +3,7 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from sqlalchemy import and_, delete, func, insert, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -12,11 +12,13 @@ from app.models.document import Document
 from app.models.document_chunk import DocumentChunk
 from app.models.enums import DocumentStatus, IngestionJobStatus
 from app.models.ingestion_job import IngestionJob
+from app.models.knowledge_base import KnowledgeBase
 from app.services.document_storage import resolve_storage_path
 from app.services.embeddings import EMBEDDING_MODEL, embed_texts
 from app.services.ingestion.chunking import ChunkMetadata, TextChunk, chunk_content
 from app.services.ingestion.content import ExtractedContent, ExtractionError
 from app.services.ingestion.pipeline import extract_document
+from app.services.vector_index import VectorChunk, VectorIndex, VectorIndexError, qdrant_client
 
 logger = logging.getLogger(__name__)
 
@@ -143,16 +145,42 @@ async def finish_job(
                 )
             )
             existing_ids = {(index, text): chunk_id for chunk_id, index, text in rows}
+        vectors = [
+            VectorChunk(
+                existing_ids.get((index, chunk.text))
+                or uuid5(document.id, f"{claim.storage_key}:{index}"),
+                chunk.text,
+                embedding,
+            )
+            for index, (chunk, embedding) in enumerate(
+                zip(outcome.chunks, outcome.embeddings, strict=True)
+            )
+        ]
+        owner_id = await session.scalar(
+            select(KnowledgeBase.owner_id).where(KnowledgeBase.id == document.knowledge_base_id)
+        )
+        if owner_id is None:
+            return False
+        try:
+            async with qdrant_client() as client:
+                await VectorIndex(client).index_document(
+                    owner_id, document.knowledge_base_id, document.id, claim.storage_key, vectors
+                )
+        except VectorIndexError:
+            logger.warning("Failed to index document %s", document.id, exc_info=True)
+            outcome = ExtractionError("Vector indexing failed.", retryable=True)
+
+    if isinstance(outcome, IngestionResult):
         await session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document.id))
         await session.execute(
             insert(DocumentChunk),
             [
                 {
-                    "id": existing_ids.get((index, chunk.text)) or uuid4(),
+                    "id": vector.id,
                     "document_id": document.id,
                     "chunk_index": index,
-                    "text": chunk.text,
-                    "embedding": embedding,
+                    "text": vector.text,
+                    "embedding": vector.embedding,
                     "embedding_model": EMBEDDING_MODEL,
                     "chunk_metadata": ChunkMetadata(
                         parser=content.parser,
@@ -164,9 +192,7 @@ async def finish_job(
                         sources=chunk.sources,
                     ).model_dump(mode="json", exclude_none=True),
                 }
-                for index, (chunk, embedding) in enumerate(
-                    zip(outcome.chunks, outcome.embeddings, strict=True)
-                )
+                for index, (chunk, vector) in enumerate(zip(outcome.chunks, vectors, strict=True))
             ],
         )
         job.status = IngestionJobStatus.COMPLETED

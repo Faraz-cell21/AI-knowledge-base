@@ -11,6 +11,7 @@ from app.models.document import Document
 from app.models.document_chunk import DocumentChunk
 from app.models.enums import DocumentStatus, IngestionJobStatus
 from app.models.ingestion_job import IngestionJob
+from app.models.vector_cleanup import VectorCleanup
 from app.services.authorization import (
     get_owned_document,
     get_owned_knowledge_base,
@@ -233,6 +234,13 @@ async def replace_document(
         document.document_metadata = {}
         document.extracted_content = None
 
+        session.add(
+            VectorCleanup(
+                knowledge_base_id=knowledge_base_id,
+                document_id=document.id,
+                version=old_storage_key,
+            )
+        )
         await session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document.id))
         session.add(_create_ingestion_job(document))
 
@@ -276,6 +284,7 @@ async def delete_document(
 
     storage_key = document.storage_key
 
+    session.add(VectorCleanup(knowledge_base_id=knowledge_base_id, document_id=document.id))
     await session.delete(document)
     await session.commit()
 

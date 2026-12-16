@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.document import Document
 from app.models.knowledge_base import KnowledgeBase
+from app.models.vector_cleanup import VectorCleanup
 from app.schemas.knowledge_base import (
     KnowledgeBaseCreate,
     KnowledgeBaseList,
@@ -142,6 +143,7 @@ async def delete_knowledge_base(
     )
     storage_keys = list(result.scalars().all())
 
+    session.add(VectorCleanup(knowledge_base_id=knowledge_base_id))
     await session.delete(knowledge_base)
 
     try:

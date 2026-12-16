@@ -7,6 +7,7 @@ from app.models.knowledge_base import KnowledgeBase
 from app.models.message import Message
 from app.models.refresh_token import RefreshToken
 from app.models.user import User
+from app.models.vector_cleanup import VectorCleanup
 
 __all__ = [
     "Conversation",
@@ -17,5 +18,6 @@ __all__ = [
     "Message",
     "RefreshToken",
     "User",
+    "VectorCleanup",
     "conversation_knowledge_bases",
 ]

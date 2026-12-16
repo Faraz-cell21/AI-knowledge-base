@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     Every environment-specific value (hosts, origins, credentials, secrets,
     model identifiers, paths) is required and must come from the environment
     or the project-root `.env` file. Only non-sensitive tuning has defaults here.
+    Optional API keys default to unset, which disables the dependent feature.
     """
 
     model_config = SettingsConfigDict(
@@ -46,6 +47,13 @@ class Settings(BaseSettings):
     embedding_device: str
     embedding_cache_dir: Path
     embedding_batch_size: int = Field(default=16, gt=0)
+
+    # Retrieval and answer generation
+    qdrant_url: str
+    qdrant_api_key: SecretStr | None = None
+    qdrant_collection: str = Field(pattern=r"^[a-zA-Z0-9_-]+$")
+    qdrant_timeout_seconds: float = Field(default=10.0, gt=0)
+    rag_dense_score_threshold: float = Field(default=0.45, ge=-1, le=1)
 
     # Authentication
     auth_secret_key: SecretStr

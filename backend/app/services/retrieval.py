@@ -1,0 +1,107 @@
+import asyncio
+import logging
+from uuid import UUID
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.document import Document
+from app.models.document_chunk import DocumentChunk
+from app.models.enums import DocumentStatus
+from app.models.knowledge_base import KnowledgeBase
+from app.schemas.retrieval import SearchHit
+from app.services.authorization import resource_not_found
+from app.services.embeddings import EMBEDDING_MODEL, embed_texts
+from app.services.vector_index import VectorIndex, VectorIndexError, qdrant_client
+
+logger = logging.getLogger(__name__)
+
+
+async def resolve_knowledge_bases(
+    session: AsyncSession, user_id: UUID, ids: list[UUID]
+) -> list[KnowledgeBase]:
+    requested = set(ids)
+    rows = await session.scalars(
+        select(KnowledgeBase)
+        .where(KnowledgeBase.owner_id == user_id, KnowledgeBase.id.in_(requested))
+        .order_by(KnowledgeBase.id)
+    )
+    owned = list(rows)
+    if len(owned) != len(requested):
+        raise resource_not_found()
+    return owned
+
+
+async def retrieve(
+    session: AsyncSession,
+    user_id: UUID,
+    knowledge_base_ids: list[UUID],
+    query: str,
+    limit: int,
+    document_ids: list[UUID] | None = None,
+) -> list[SearchHit]:
+    document_ids = document_ids or []
+    if not knowledge_base_ids:
+        return []
+
+    scope = [KnowledgeBase.owner_id == user_id, KnowledgeBase.id.in_(knowledge_base_ids)]
+    if document_ids:
+        owned_documents = await session.scalars(
+            select(Document.id).join(KnowledgeBase).where(*scope, Document.id.in_(document_ids))
+        )
+        if set(owned_documents) != set(document_ids):
+            raise resource_not_found()
+        scope.append(Document.id.in_(document_ids))
+
+    scope.append(Document.status == DocumentStatus.COMPLETED)
+    ready = await session.scalar(select(Document.id).join(KnowledgeBase).where(*scope).limit(1))
+    if ready is None:
+        return []
+    try:
+        embedding = (await asyncio.to_thread(embed_texts, [query]))[0]
+    except Exception:
+        logger.exception("Query embedding failed")
+        raise HTTPException(status_code=503, detail="Search is temporarily unavailable.") from None
+
+    try:
+        async with qdrant_client() as client:
+            candidates = await VectorIndex(client).search(
+                user_id, knowledge_base_ids, document_ids, embedding, limit
+            )
+    except VectorIndexError:
+        logger.warning("Vector search failed", exc_info=True)
+        raise HTTPException(status_code=503, detail="Search is temporarily unavailable.") from None
+
+    if not candidates:
+        return []
+    rows = await session.execute(
+        select(DocumentChunk, Document.knowledge_base_id, Document.original_filename)
+        .join(Document)
+        .join(KnowledgeBase)
+        .where(
+            *scope,
+            DocumentChunk.id.in_([chunk_id for chunk_id, _ in candidates]),
+            DocumentChunk.embedding_model == EMBEDDING_MODEL,
+        )
+    )
+    # Use committed SQL rows as the source of text, permissions and source metadata.
+    chunks = {chunk.id: (chunk, kb_id, filename) for chunk, kb_id, filename in rows}
+    hits = []
+    for chunk_id, score in candidates:
+        if chunk_id not in chunks:
+            continue
+        chunk, kb_id, filename = chunks[chunk_id]
+        hits.append(
+            SearchHit(
+                knowledge_base_id=kb_id,
+                document_id=chunk.document_id,
+                chunk_id=chunk.id,
+                chunk_index=chunk.chunk_index,
+                filename=filename,
+                excerpt=chunk.text,
+                sources=chunk.chunk_metadata["sources"],
+                score=score,
+            )
+        )
+    return hits

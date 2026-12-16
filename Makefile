@@ -41,8 +41,8 @@ env: ## Create .env files from the examples if they are missing
 # --------------------------------------------------------------------------- #
 
 .PHONY: dev
-dev: db ## Start Postgres and Redis, migrate, and run the app and worker
-	$(COMPOSE) up -d --wait redis
+dev: db ## Start Postgres, Redis and Qdrant, then run the app and worker
+	$(COMPOSE) up -d --wait redis qdrant
 	@$(MAKE) --no-print-directory migrate
 	@$(MAKE) --no-print-directory -j3 backend worker frontend
 
@@ -92,8 +92,8 @@ db-shell: ## Open psql inside the Postgres container
 	$(COMPOSE) exec postgres sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 
 .PHONY: db-reset
-db-reset: ## Delete all Postgres data, then start fresh and migrate
-	@read -p "This deletes all local database data. Continue? [y/N] " answer && \
+db-reset: ## Delete local PostgreSQL and Qdrant data, then migrate
+	@read -p "This deletes all local PostgreSQL and Qdrant data. Continue? [y/N] " answer && \
 		[ "$$answer" = "y" ] || [ "$$answer" = "Y" ]
 	$(COMPOSE) down -v
 	@$(MAKE) --no-print-directory db migrate

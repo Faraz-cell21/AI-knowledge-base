@@ -2,7 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 from shutil import which
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pymupdf
 import pytest
@@ -33,6 +33,11 @@ from app.services.ingestion.jobs import (
     process_next_job,
 )
 from app.services.ingestion.pipeline import extract_document
+
+
+@pytest.fixture(autouse=True)
+def vector_index(monkeypatch):
+    monkeypatch.setattr("app.services.ingestion.jobs.VectorIndex.index_document", AsyncMock())
 
 
 @pytest.mark.parametrize(
