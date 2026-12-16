@@ -24,7 +24,7 @@ def providers(monkeypatch):
     points = {}
     calls = []
     completions = []
-    state = {"source": 1, "fail_upsert": False, "fail_cleanup": False}
+    state = {"source": 1, "fail_upsert": False, "fail_cleanup": False, "queries": []}
 
     def qdrant(request):
         body = json.loads(request.content) if request.content else {}
@@ -73,8 +73,36 @@ def providers(monkeypatch):
     def completion(request):
         body = json.loads(request.content)
         assert body["response_format"] == {"type": "json_object"}
+        assert "json" in body["messages"][0]["content"].lower()
         prompt = json.loads(body["messages"][1]["content"])
         completions.append(prompt)
+        if "recent_turns" in prompt:
+            result = {"query": "When is the Project Atlas launch?"}
+        elif "documents" in prompt:
+            ids = [
+                next(
+                    item["id"]
+                    for item in prompt["evidence"]
+                    if item["document_id"] == document["id"]
+                )
+                for document in prompt["documents"]
+            ]
+            result = {
+                "rows": [
+                    {
+                        "topic": "Launch",
+                        "cells": [
+                            {
+                                "text": "Monday",
+                                "sources": [ids[1] if state.get("cross_citation") else ids[0]],
+                            },
+                            {"text": "Tuesday", "sources": [ids[1]]},
+                        ],
+                    }
+                ]
+            }
+        else:
+            result = {"parts": [{"text": "The project is Atlas.", "sources": [state["source"]]}]}
         return httpx.Response(
             200,
             json={
@@ -82,16 +110,7 @@ def providers(monkeypatch):
                     {
                         "finish_reason": "stop",
                         "message": {
-                            "content": json.dumps(
-                                {
-                                    "parts": [
-                                        {
-                                            "text": "The project is Atlas.",
-                                            "sources": [state["source"]],
-                                        }
-                                    ],
-                                }
-                            ),
+                            "content": json.dumps(result),
                         },
                     }
                 ],
@@ -105,9 +124,11 @@ def providers(monkeypatch):
         )
 
     def embed(texts):
+        state["queries"].extend(texts)
         return [[1.0] + [0.0] * (EMBEDDING_DIMENSION - 1) for _ in texts]
 
     monkeypatch.setattr(settings, "groq_api_key", SecretStr("test-key"))
+    monkeypatch.setattr(settings, "reranker_enabled", False)
     monkeypatch.setattr(jobs, "embed_texts", embed)
     monkeypatch.setattr(retrieval, "embed_texts", embed)
     for module in (jobs, retrieval, vector_cleanup):
@@ -253,3 +274,102 @@ def test_vector_retry_replace_and_delete(client, providers):
     assert response.status_code == 201
     assert response.json()["assistant_message"]["citations"] == []
     assert completions == []
+
+
+def test_cross_encoder_orders_hybrid_candidates_and_falls_back(client, providers, monkeypatch):
+    _, calls, _, _ = providers
+    owner = create_authenticated_user(client)
+    base = create_knowledge_base(client, owner)
+    atlas = indexed_document(client, owner, base, b"Project Atlas launches on Monday.")
+    borealis = indexed_document(client, owner, base, b"Project Borealis launches on Tuesday.")
+    scored = []
+
+    def score(query, passages):
+        scored.append((query, passages))
+        return [0.0, 9.0]
+
+    monkeypatch.setattr(settings, "reranker_enabled", True)
+    monkeypatch.setattr(retrieval, "score_passages", score)
+    request = {"query": "Project", "knowledge_base_ids": [base["id"]], "limit": 1}
+    result = client.post(f"{API}/search", headers=owner, json=request)
+    assert result.json()["items"][0]["document_id"] == borealis["id"]
+    assert calls[-1]["query"] == {"fusion": "rrf"}
+    assert scored == [
+        ("Project", ["Project Atlas launches on Monday.", "Project Borealis launches on Tuesday."])
+    ]
+
+    def unavailable(query, passages):
+        raise RuntimeError("Model unavailable")
+
+    monkeypatch.setattr(retrieval, "score_passages", unavailable)
+    result = client.post(f"{API}/search", headers=owner, json=request)
+    assert result.json()["items"][0]["document_id"] == atlas["id"]
+
+
+def test_document_tools_and_scoped_follow_up(client, providers):
+    _, calls, completions, state = providers
+    owner = create_authenticated_user(client)
+    outsider = create_authenticated_user(client, "outside@example.com")
+    base = create_knowledge_base(client, owner)
+    outside_base = create_knowledge_base(client, outsider)
+    atlas = indexed_document(client, owner, base, b"Project Atlas launches on Monday.")
+    report = indexed_document(
+        client,
+        owner,
+        base,
+        b"\n\n".join(
+            f"Section {i}. ".encode() + b"Borealis launches on Tuesday. " * 38 for i in range(22)
+        ),
+    )
+    foreign = indexed_document(client, outsider, outside_base, b"Private Apollo launch.")
+    response = client.post(
+        f"{API}/conversations", headers=owner, json={"knowledge_base_ids": [base["id"]]}
+    )
+    path = f"{API}/conversations/{response.json()['id']}/messages"
+    summary = {"mode": "summary", "content": "Summarize", "document_ids": [report["id"]]}
+    assert client.post(path, headers=owner, json={**summary, "document_ids": []}).status_code == 422
+    foreign_scope = {**summary, "document_ids": [foreign["id"]]}
+    assert client.post(path, headers=owner, json=foreign_scope).status_code == 404
+    search_count = len(calls)
+    response = client.post(path, headers=owner, json=summary)
+    assert response.status_code == 201, response.text
+    assert len(calls) == search_count
+    evidence = completions[-1]["evidence"]
+    assert len(evidence) == 16
+    assert {item["document_id"] for item in evidence} == {report["id"]}
+    report_detail = client.get(document_url(base, report), headers=owner).json()
+    assert evidence[0]["chunk_index"] == 0
+    assert evidence[-1]["chunk_index"] == report_detail["chunk_count"] - 1
+    assert "excerpts sampled" in response.json()["assistant_message"]["content"]
+
+    compare = {
+        "mode": "compare",
+        "content": "When does each project launch?",
+        "document_ids": [atlas["id"], report["id"]],
+        "request_id": str(uuid4()),
+    }
+    state["cross_citation"] = True
+    assert client.post(path, headers=owner, json=compare).status_code == 502
+    state["cross_citation"] = False
+    response = client.post(path, headers=owner, json=compare)
+    assert response.status_code == 201, response.text
+    turn = response.json()
+    assistant = turn["assistant_message"]
+    assert assistant["comparison"]["rows"][0]["cells"] == [
+        {"text": "Monday", "citations": [1]},
+        {"text": "Tuesday", "citations": [2]},
+    ]
+    assert [item["document_id"] for item in assistant["citations"]] == compare["document_ids"]
+    assert client.post(path, headers=owner, json=compare).json() == turn
+    changed_scope = {**compare, "document_ids": compare["document_ids"][::-1]}
+    assert client.post(path, headers=owner, json=changed_scope).status_code == 409
+    assert (
+        client.get(path, headers=owner).json()["items"][-1]["comparison"] == assistant["comparison"]
+    )
+
+    follow_up = {"content": "When does it launch?", "document_ids": [atlas["id"]]}
+    response = client.post(path, headers=owner, json=follow_up)
+    assert response.status_code == 201, response.text
+    assert state["queries"][-1] == "When is the Project Atlas launch?"
+    assert completions[-2]["recent_turns"][-1]["role"] == "assistant"
+    assert {item["document_id"] for item in completions[-1]["evidence"]} == {atlas["id"]}

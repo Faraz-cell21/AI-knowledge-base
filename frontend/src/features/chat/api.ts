@@ -24,6 +24,16 @@ export type Message = {
   content: string;
   role: "user" | "assistant" | "system";
   citations: Citation[];
+  document_ids: string[];
+  comparison: {
+    documents: { id: string; filename: string }[];
+    rows: {
+      topic: string;
+      cells: ({ text: string; citations: number[] } | null)[];
+    }[];
+  } | null;
 };
 
 export type History = { items: Message[]; next_before_sequence: number | null };
+
+export type TurnMode = "question" | "summary" | "compare";

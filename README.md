@@ -63,17 +63,30 @@ Qdrant cleanup after an outage.
 
 `POST /api/v1/search` accepts `query`, `knowledge_base_ids`, and optionally
 `document_ids` and `limit`. It combines dense semantic search and sparse keyword
-search in Qdrant, then reranks results for term coverage and source diversity.
+search in Qdrant. A local cross-encoder scores the resulting query–passage
+pairs before deduplication and source diversification. The API's `score` field
+reports the Qdrant score. If the cross-encoder is disabled or unavailable,
+retrieval falls back to the term-coverage reranker.
 PostgreSQL checks ownership and current document status before returning
 excerpts and source locations. The development Qdrant service is available on
 `127.0.0.1:6333` and stores its index in a Docker volume.
+
+Run `make reranker-model` once to cache the pinned
+[MiniLM cross-encoder](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2).
+The API loads the model from the local cache on the first search with multiple
+candidates. Set `RERANKER_ENABLED=false` to use the lexical reranker, or use
+`RERANKER_MODEL_NAME`, `RERANKER_MODEL_REVISION` and `RERANKER_BATCH_SIZE` to
+configure inference. It shares `EMBEDDING_CACHE_DIR` and `EMBEDDING_DEVICE`.
+Existing indexes can be used with the cross-encoder.
 
 ### Grounded chat and conversations
 
 Set `GROQ_API_KEY` in the root `.env` to enable generated answers.
 `GROQ_BASE_URL` and `GROQ_MODEL` select the endpoint and model; the example
 config uses `openai/gpt-oss-20b`. The model must support JSON responses. When evidence is available, the backend sends
-the question, recent user questions, and selected excerpts to Groq. It maps
+the question, recent user questions, and selected excerpts to Groq. To resolve
+references in follow-up queries, it can send a bounded excerpt of recent user
+and assistant turns to Groq before retrieval. It maps
 the returned citation IDs to saved chunk text and source locations. Answers
 abstain when the selected knowledge bases provide insufficient evidence.
 [Groq model documentation](https://console.groq.com/docs/model/openai/gpt-oss-20b)
@@ -81,6 +94,14 @@ abstain when the selected knowledge bases provide insufficient evidence.
 Sign in to the workspace, then use **AI chat** to select knowledge bases, ask
 follow-up questions, and open cited passages. Conversations are saved to your account. You can rename,
 reopen, or delete them from the chat screen.
+
+- **Ask a question** searches the selected documents, or the conversation's
+  knowledge bases when no documents are selected.
+- **Summarize a document** uses up to 16 indexed passages sampled across one
+  document. Start from chat or choose **Summarize in chat** on a document's page.
+- **Compare documents** searches two to four selected documents for the entered
+  topic and displays a side-by-side table. Each finding links to a passage from
+  its own document. Cells with insufficient evidence are marked in the table.
 
 | API | Behavior |
 | --- | --- |
@@ -90,7 +111,7 @@ reopen, or delete them from the chat screen.
 | `PATCH /api/v1/conversations/{id}` | Rename using `title` |
 | `DELETE /api/v1/conversations/{id}` | Delete the conversation and its history |
 | `GET /api/v1/conversations/{id}/messages` | Fetch history using `limit` and `before_sequence` |
-| `POST /api/v1/conversations/{id}/messages` | Send `content` with an optional UUID `request_id` for safe retries |
+| `POST /api/v1/conversations/{id}/messages` | Send `content`, optional `mode` (`question`, `summary`, or `compare`), `document_ids`, and a UUID `request_id` for safe retries |
 
 ### Dashboard and document workspace
 
@@ -129,6 +150,7 @@ Edit `.env` (and `frontend/.env.local`) after `make setup` creates them.
 | `make frontend`               | Run the Vite dev server                        |
 | `make worker`                 | Run the Celery ingestion worker and scheduler  |
 | `make embedding-model`        | Download and cache the local embedding model   |
+| `make reranker-model`         | Download and cache the local cross-encoder     |
 | `make db`                     | Start Postgres and wait until it is healthy    |
 | `make db-shell`               | Open `psql` inside the Postgres container      |
 | `make db-logs`                | Follow Postgres logs                           |

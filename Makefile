@@ -62,6 +62,11 @@ embedding-model: ## Download and cache the local embedding model
 	cd $(BACKEND_DIR) && $(VENV_BIN)/python -c \
 		'from app.services.embeddings import load_embedding_model; load_embedding_model()'
 
+.PHONY: reranker-model
+reranker-model: ## Download and cache the local cross-encoder
+	cd $(BACKEND_DIR) && $(VENV_BIN)/python -c \
+		'from app.services.reranking import load_reranker; load_reranker(local_files_only=False)'
+
 .PHONY: frontend
 frontend: ## Run the Vite dev server
 	cd $(FRONTEND_DIR) && bun run dev

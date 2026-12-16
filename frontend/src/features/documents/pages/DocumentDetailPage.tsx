@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Download, RotateCcw, Trash2 } from "lucide-react";
+import { ArrowLeft, Download, FileText, RotateCcw, Trash2 } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { ErrorText } from "../../../components/ui/ErrorText";
 import { PageHeader } from "../../../components/ui/PageHeader";
 import { QueryError } from "../../../components/ui/QueryError";
 import { buttonStyle } from "../../../components/ui/controls";
+import { json } from "../../../lib/api";
 import { SignIn } from "../../auth/SignIn";
 import type { WorkspaceSession } from "../../auth/session";
 import { useWorkspaceSession } from "../../auth/useWorkspaceSession";
@@ -62,8 +63,16 @@ function DocumentDetail({ session, baseId, documentId }: {
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     },
   });
+  const summarize = useMutation({
+    mutationFn: (filename: string) => session.request<{ id: string }>("/conversations", json("POST", {
+      title: `Summary of ${filename}`.slice(0, 200), knowledge_base_ids: [baseId],
+    })),
+    onSuccess: (conversation, filename) => void navigate(`/chat?conversation=${conversation.id}`, {
+      state: { summaryDocument: { id: documentId, filename } },
+    }),
+  });
   const record = detail.data;
-  const busy = update.isPending || remove.isPending || download.isPending;
+  const busy = update.isPending || remove.isPending || download.isPending || summarize.isPending;
   const metadata = record ? [
     ["Size", formatSize(record.file_size_bytes)],
     ["Type", record.mime_type],
@@ -98,9 +107,14 @@ function DocumentDetail({ session, baseId, documentId }: {
               </dl>
               {record.error_message && <p role="alert" className="text-sm text-danger [overflow-wrap:anywhere]">{record.error_message}</p>}
               {isProcessing(record.status) && <p role="status" className="text-sm text-muted">Processing status updates automatically.</p>}
-              <ErrorText error={download.error ?? remove.error} />
+              <ErrorText error={download.error ?? remove.error ?? summarize.error} />
               {update.variables === undefined && <ErrorText error={update.error} />}
               <div className="flex flex-wrap gap-2">
+                {record.status === "completed" && record.chunk_count > 0 && (
+                  <button className={buttonStyle} disabled={busy} onClick={() => summarize.mutate(record.original_filename)}>
+                    <FileText size={16} /> {summarize.isPending ? "Opening chat…" : "Summarize in chat"}
+                  </button>
+                )}
                 <button className={buttonStyle} disabled={busy} onClick={() => download.mutate(record.original_filename)}>
                   <Download size={16} /> {download.isPending ? "Downloading…" : "Download original"}
                 </button>

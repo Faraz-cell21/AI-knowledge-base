@@ -1,3 +1,4 @@
+import json
 import re
 from datetime import UTC, datetime
 from math import ceil
@@ -12,6 +13,7 @@ from app.models.conversation import Conversation
 from app.models.enums import MessageRole
 from app.models.message import Message
 from app.schemas.conversation import (
+    ComparisonDocument,
     ConversationCreate,
     ConversationList,
     ConversationRead,
@@ -20,12 +22,16 @@ from app.schemas.conversation import (
     MessageList,
 )
 from app.services.authorization import get_owned_conversation
-from app.services.groq import generate_answer
+from app.services.document_evidence import require_indexed, resolve_documents, sample_document
+from app.services.groq import GeneratedAnswer, generate_answer, generate_comparison, rewrite_query
 from app.services.retrieval import resolve_knowledge_bases, retrieve
 
 REFERENCE = re.compile(
-    r"\b(it|its|they|their|them|this|that|those|these|former|latter|there)\b", re.I
+    r"\b(it|its|they|their|them|this|that|those|these|former|latter|there|same|both)\b"
+    r"|^(and|also|what about|how about)\b",
+    re.I,
 )
+SUMMARY_PASSAGES = 16
 
 
 def conversation_read(conversation: Conversation) -> ConversationRead:
@@ -93,16 +99,81 @@ async def list_messages(
     )
 
 
+async def answer_turn(
+    session: AsyncSession,
+    user_id: UUID,
+    base_ids: list[UUID],
+    data: MessageCreate,
+    recent: list[Message],
+) -> GeneratedAnswer:
+    if data.mode != "question":
+        documents = await resolve_documents(session, user_id, base_ids, data.document_ids)
+        require_indexed(documents)
+        if data.mode == "summary":
+            document = documents[0]
+            sources = await sample_document(session, document, SUMMARY_PASSAGES)
+            answer = await generate_answer(data.content, sources, [], summary=True)
+            if answer.citations and len(sources) < document.chunk_count:
+                answer.content += (
+                    f"\n\nBased on {len(sources)} excerpts sampled across "
+                    f"{document.chunk_count} indexed passages."
+                )
+            return answer
+
+        comparison_sources = []
+        for document in documents:
+            matches = await retrieve(
+                session, user_id, base_ids, data.content, limit=4, document_ids=[document.id]
+            )
+            comparison_sources.extend(matches or await sample_document(session, document, 4))
+        return await generate_comparison(
+            data.content,
+            [ComparisonDocument(id=doc.id, filename=doc.original_filename) for doc in documents],
+            comparison_sources,
+        )
+
+    earlier_questions = [
+        message.content[:500] for message in reversed(recent) if message.role == MessageRole.USER
+    ]
+    query = data.content
+    standalone_question = None
+    if earlier_questions and (REFERENCE.search(query) or len(query.split()) <= 5):
+        recent_turns = [
+            {
+                "role": message.role.value,
+                "content": (
+                    json.dumps(message.message_metadata["comparison"])[:750]
+                    if "comparison" in message.message_metadata
+                    else message.content[:750]
+                ),
+            }
+            for message in reversed(recent)
+        ]
+        standalone_question = await rewrite_query(query, recent_turns)
+        query = standalone_question or f"{query}\n{earlier_questions[-1]}"
+    sources = await retrieve(
+        session, user_id, base_ids, query, limit=8, document_ids=data.document_ids
+    )
+    return await generate_answer(
+        data.content, sources, earlier_questions, standalone_question=standalone_question
+    )
+
+
 async def add_turn(
     session: AsyncSession, user_id: UUID, conversation_id: UUID, data: MessageCreate
 ) -> ConversationTurn:
     # Serialize turns within a conversation so each sees the preceding committed turn.
     conversation = await get_owned_conversation(session, user_id, conversation_id, for_update=True)
+    scope = {"mode": data.mode, "document_ids": list(map(str, data.document_ids))}
     user_message_id = uuid5(conversation_id, str(data.request_id)) if data.request_id else None
     if user_message_id is not None:
         existing = await session.get(Message, user_message_id)
         if existing is not None:
-            if existing.content != data.content:
+            saved_scope = {
+                "mode": existing.message_metadata.get("mode", "question"),
+                "document_ids": existing.message_metadata.get("document_ids", []),
+            }
+            if existing.content != data.content or saved_scope != scope:
                 raise HTTPException(status_code=409, detail="The request ID was already used.")
             assistant = await session.scalar(
                 select(Message).where(
@@ -120,17 +191,9 @@ async def add_turn(
             .limit(6)
         )
     )
-    earlier_questions = [
-        message.content[:500] for message in reversed(recent) if message.role == MessageRole.USER
-    ]
-    query = data.content
-    if earlier_questions and (REFERENCE.search(query) or len(query.split()) <= 5):
-        query = f"{query}\n{earlier_questions[-1]}"
-
-    sources = await retrieve(
-        session, user_id, [base.id for base in conversation.knowledge_bases], query, limit=8
+    answer = await answer_turn(
+        session, user_id, [base.id for base in conversation.knowledge_bases], data, recent
     )
-    answer = await generate_answer(data.content, sources, earlier_questions)
     sequence = recent[0].sequence_number + 1 if recent else 1
     user_message = Message(
         id=user_message_id,
@@ -138,7 +201,11 @@ async def add_turn(
         role=MessageRole.USER,
         content=data.content,
         sequence_number=sequence,
+        message_metadata=scope,
     )
+    metadata = {"model": answer.model} if answer.model else {}
+    if answer.comparison is not None:
+        metadata["comparison"] = answer.comparison.model_dump(mode="json")
     assistant_message = Message(
         conversation_id=conversation_id,
         role=MessageRole.ASSISTANT,
@@ -146,7 +213,7 @@ async def add_turn(
         sequence_number=sequence + 1,
         citations=[citation.model_dump(mode="json") for citation in answer.citations],
         token_count=answer.token_count,
-        message_metadata={"model": answer.model} if answer.model else {},
+        message_metadata=metadata,
     )
     conversation.updated_at = datetime.now(UTC)
     session.add_all([user_message, assistant_message])

@@ -6,13 +6,16 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.models.document import Document
 from app.models.document_chunk import DocumentChunk
 from app.models.enums import DocumentStatus
 from app.models.knowledge_base import KnowledgeBase
 from app.schemas.retrieval import SearchHit
 from app.services.authorization import resource_not_found
+from app.services.document_evidence import resolve_documents
 from app.services.embeddings import EMBEDDING_MODEL, embed_texts
+from app.services.reranking import score_passages
 from app.services.vector_index import VectorIndex, VectorIndexError, qdrant_client, terms
 
 logger = logging.getLogger(__name__)
@@ -39,14 +42,20 @@ async def resolve_knowledge_bases(
     return owned
 
 
-def _rerank(hits: list[SearchHit], query: str, limit: int) -> list[SearchHit]:
+async def _rerank(hits: list[SearchHit], query: str, limit: int) -> list[SearchHit]:
+    scores = None
+    if settings.reranker_enabled and len(hits) > 1:
+        try:
+            scores = await asyncio.to_thread(score_passages, query, [hit.excerpt for hit in hits])
+        except Exception:
+            logger.warning("Cross-encoder scoring failed; using lexical reranking", exc_info=True)
     query_terms = set(terms(query)) - STOP_WORDS
     ranked = []
     for rank, hit in enumerate(hits):
         text_terms = set(terms(hit.excerpt))
         coverage = len(query_terms & text_terms) / max(1, len(query_terms))
         # Preserve fused ordering while favoring chunks covering query terms.
-        score = 1 / (1 + rank / 10) + 0.35 * coverage
+        score = scores[rank] if scores is not None else 1 / (1 + rank / 10) + 0.35 * coverage
         ranked.append((score, hit, text_terms))
     ranked.sort(key=lambda item: item[0], reverse=True)
 
@@ -80,16 +89,13 @@ async def retrieve(
     document_ids: list[UUID] | None = None,
 ) -> list[SearchHit]:
     document_ids = document_ids or []
+    if document_ids:
+        await resolve_documents(session, user_id, knowledge_base_ids, document_ids)
     if not knowledge_base_ids:
         return []
 
     scope = [KnowledgeBase.owner_id == user_id, KnowledgeBase.id.in_(knowledge_base_ids)]
     if document_ids:
-        owned_documents = await session.scalars(
-            select(Document.id).join(KnowledgeBase).where(*scope, Document.id.in_(document_ids))
-        )
-        if set(owned_documents) != set(document_ids):
-            raise resource_not_found()
         scope.append(Document.id.in_(document_ids))
 
     scope.append(Document.status == DocumentStatus.COMPLETED)
@@ -143,4 +149,4 @@ async def retrieve(
                 score=score,
             )
         )
-    return _rerank(hits, query, limit)
+    return await _rerank(hits, query, limit)

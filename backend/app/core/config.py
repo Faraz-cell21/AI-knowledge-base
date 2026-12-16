@@ -54,6 +54,10 @@ class Settings(BaseSettings):
     qdrant_collection: str = Field(pattern=r"^[a-zA-Z0-9_-]+$")
     qdrant_timeout_seconds: float = Field(default=10.0, gt=0)
     rag_dense_score_threshold: float = Field(default=0.45, ge=-1, le=1)
+    reranker_enabled: bool = True
+    reranker_model_name: str = "cross-encoder/ms-marco-MiniLM-L6-v2"
+    reranker_model_revision: str = "eeed17e3bfc6fa06a790f2d12a9501fec587fccf"
+    reranker_batch_size: int = Field(default=16, gt=0)
     groq_api_key: SecretStr | None = None
     groq_base_url: str
     groq_model: str = Field(min_length=1)

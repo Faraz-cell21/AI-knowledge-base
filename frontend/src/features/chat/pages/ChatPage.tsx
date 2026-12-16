@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, MessageSquare, Plus, Send } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
 
 import { ErrorText } from "../../../components/ui/ErrorText";
 import { PageHeader } from "../../../components/ui/PageHeader";
@@ -12,7 +13,8 @@ import { useKnowledgeBaseOptions } from "../../knowledge-bases/api";
 import { json } from "../../../lib/api";
 import { formatSourceLocation } from "../../../lib/source-location";
 import type { Page } from "../../../types/api";
-import type { Citation, Conversation, History, Message } from "../api";
+import type { Citation, Conversation, History, Message, TurnMode } from "../api";
+import { DocumentChoices } from "../components/DocumentChoices";
 
 function CitationDetails({ citation, id }: { citation: Citation; id: string }) {
   const labels = new Set(citation.sources.map(({ location, ocr }) =>
@@ -35,23 +37,58 @@ function CitationDetails({ citation, id }: { citation: Citation; id: string }) {
 function ChatMessage({ message }: { message: Message }) {
   const citationId = (number: number) => `citation-${message.id}-${number}`;
   const sourceNumbers = new Set(message.citations.map((citation) => citation.number));
+  const cite = (number: number, key: number) => {
+    const id = citationId(number);
+    return (
+      <a key={key} className="rounded bg-brand-soft px-1 text-brand underline" href={`#${id}`} onClick={() => {
+        const details = document.getElementById(id);
+        if (details instanceof HTMLDetailsElement) details.open = true;
+      }}>[{number}]</a>
+    );
+  };
 
   return (
-    <article className={`rounded-xl border border-line p-4 ${message.role === "user" ? "ml-auto max-w-[90%] bg-brand-soft" : "bg-surface"}`}>
+    <article className={`min-w-0 rounded-xl border border-line p-4 ${message.role === "user" ? "ml-auto max-w-[90%] bg-brand-soft" : "bg-surface"}`}>
       <h3 className="mb-2 text-xs font-semibold text-muted">{message.role === "user" ? "You" : "Assistant"}</h3>
       <p className="whitespace-pre-wrap break-words text-sm leading-6">
         {message.content.split(/(\[\d+\])/).map((part, index) => {
           const number = /^\[(\d+)\]$/.exec(part)?.[1];
           if (!number || !sourceNumbers.has(Number(number))) return part;
-          const id = citationId(Number(number));
-          return (
-            <a key={index} className="rounded bg-brand-soft px-1 text-brand underline" href={`#${id}`} onClick={() => {
-              const details = document.getElementById(id);
-              if (details instanceof HTMLDetailsElement) details.open = true;
-            }}>{part}</a>
-          );
+          return cite(Number(number), index);
         })}
       </p>
+      {message.comparison && (
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full border-collapse text-left text-sm">
+            <caption className="sr-only">Comparison by document</caption>
+            <thead className="bg-subtle">
+              <tr>
+                <th scope="col" className="p-3">Topic</th>
+                {message.comparison.documents.map((item) => (
+                  <th key={item.id} scope="col" className="min-w-40 p-3 [overflow-wrap:anywhere]">{item.filename}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {message.comparison.rows.map((row, index) => (
+                <tr key={index} className="border-t border-line align-top">
+                  <th scope="row" className="p-3 font-medium [overflow-wrap:anywhere]">{row.topic}</th>
+                  {row.cells.map((cell, column) => (
+                    <td key={message.comparison?.documents[column].id} className="p-3 [overflow-wrap:anywhere]">
+                      {cell ? (
+                        <>
+                          {cell.text}
+                          <span className="ml-1 inline-flex flex-wrap gap-1">{cell.citations.map((number) => cite(number, number))}</span>
+                        </>
+                      ) : <span className="text-muted">No supporting excerpt</span>}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       {message.citations.length > 0 && (
         <div className="mt-4 grid gap-2">
           {message.citations.map((citation) => <CitationDetails key={citation.number} citation={citation} id={citationId(citation.number)} />)}
@@ -101,9 +138,18 @@ function NewConversation({ session, onCreate }: { session: WorkspaceSession; onC
   );
 }
 
-function ConversationView({ session, id, onChange, onDelete }: { session: WorkspaceSession; id: string; onChange: () => void; onDelete: () => void }) {
+function ConversationView({ session, id, summaryDocument, onChange, onDelete }: {
+  session: WorkspaceSession;
+  id: string;
+  summaryDocument: { id: string; filename: string } | null;
+  onChange: () => void;
+  onDelete: () => void;
+}) {
   const client = useQueryClient();
   const [question, setQuestion] = useState("");
+  const [mode, setMode] = useState<TurnMode>(summaryDocument ? "summary" : "question");
+  const [selection, setSelection] = useState<string[] | null>(summaryDocument ? [summaryDocument.id] : null);
+  const [showDocuments, setShowDocuments] = useState(false);
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -131,16 +177,31 @@ function ConversationView({ session, id, onChange, onDelete }: { session: Worksp
     mutationFn: () => session.request<void>(path, { method: "DELETE" }),
     onSuccess: onDelete,
   });
+  const messages = [...(history.data?.pages ?? [])].reverse().flatMap((page) => page.items);
+  const selected = selection ?? messages.findLast((message) => message.role === "user")?.document_ids ?? [];
+  const limit = mode === "summary" ? 1 : mode === "compare" ? 4 : 50;
+  const content = mode === "summary" ? question.trim() || "Summarize this document." : question.trim();
+  const ready = Boolean(content && conversation.data?.knowledge_base_ids.length && history.isSuccess)
+    && (mode !== "summary" || selected.length === 1)
+    && (mode !== "compare" || (selected.length >= 2 && selected.length <= limit));
   const send = useMutation({
-    mutationFn: () => session.request(`${path}/messages`, json("POST", { content: question.trim(), request_id: requestId })),
+    mutationFn: () => session.request(`${path}/messages`, json("POST", {
+      content, request_id: requestId, mode, document_ids: selected,
+    })),
     onSuccess: async () => {
       setQuestion("");
+      setSelection(selected);
+      setMode("question");
       setRequestId(crypto.randomUUID());
       onChange();
       await client.invalidateQueries({ queryKey: [...key, "messages"] });
     },
   });
-  const messages = [...(history.data?.pages ?? [])].reverse().flatMap((page) => page.items);
+  const updateSelection = (ids: string[]) => {
+    setSelection(ids);
+    setRequestId(crypto.randomUUID());
+    send.reset();
+  };
 
   return (
     <div className="flex min-h-[30rem] flex-col">
@@ -180,23 +241,73 @@ function ConversationView({ session, id, onChange, onDelete }: { session: Worksp
       </div>
       <form className="grid gap-3 border-t border-line p-4 sm:px-6" onSubmit={(event) => {
         event.preventDefault();
-        if (question.trim() && !send.isPending) send.mutate();
+        if (ready && !deleting && !send.isPending) send.mutate();
       }}>
-        <textarea className={inputStyle} aria-label="Your question" placeholder="Ask about your documents…" value={question} onChange={(event) => {
+        {Boolean(conversation.data?.knowledge_base_ids.length) && (
+          <fieldset className="grid gap-3" disabled={send.isPending || deleting}>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="grid gap-1 text-sm">Task
+                <select className={inputStyle} value={mode} onChange={(event) => {
+                  const next = event.target.value as TurnMode;
+                  setMode(next);
+                  setRequestId(crypto.randomUUID());
+                  send.reset();
+                  if (next !== "question") setShowDocuments(true);
+                }}>
+                  <option value="question">Ask a question</option>
+                  <option value="summary">Summarize a document</option>
+                  <option value="compare">Compare documents</option>
+                </select>
+              </label>
+              <button type="button" className={buttonStyle} aria-expanded={showDocuments} onClick={() => setShowDocuments(!showDocuments)}>
+                {selected.length ? `${selected.length} selected` : mode === "question" ? "All documents" : "Select documents"}
+              </button>
+              {selected.length > 0 && <button type="button" className={buttonStyle} onClick={() => updateSelection([])}>Clear selection</button>}
+            </div>
+            {summaryDocument && selected.includes(summaryDocument.id) && (
+              <p className="text-sm text-muted [overflow-wrap:anywhere]">{summaryDocument.filename}</p>
+            )}
+            {mode !== "question" && (
+              <p className="text-sm text-muted">
+                {mode === "summary" ? "Select one indexed document." : "Select two to four indexed documents."}
+              </p>
+            )}
+            {showDocuments && conversation.data?.knowledge_base_ids.map((baseId) => (
+              <DocumentChoices
+                key={baseId}
+                session={session}
+                baseId={baseId}
+                selected={selected}
+                limit={limit}
+                onToggle={(id) => updateSelection(selected.includes(id) ? selected.filter((item) => item !== id) : [...selected, id])}
+              />
+            ))}
+          </fieldset>
+        )}
+        <textarea className={inputStyle}
+          aria-label={mode === "summary" ? "Summary focus" : mode === "compare" ? "Comparison topic" : "Your question"}
+          placeholder={mode === "summary" ? "Optional summary focus…" : mode === "compare" ? "What should the comparison focus on?" : "Ask about your documents…"}
+          value={question} onChange={(event) => {
           setQuestion(event.target.value);
           setRequestId(crypto.randomUUID());
           send.reset();
         }} rows={3} maxLength={2000} disabled={send.isPending || deleting || !conversation.data?.knowledge_base_ids.length} />
         {conversation.data?.knowledge_base_ids.length === 0 && <p className="text-sm text-muted">The knowledge bases for this conversation have been deleted.</p>}
         <ErrorText error={send.error} />
-        <button className={`${primaryStyle} justify-self-end`} disabled={!question.trim() || send.isPending || deleting || !conversation.data?.knowledge_base_ids.length}><Send size={15} /> Send</button>
+        <button className={`${primaryStyle} justify-self-end`} disabled={!ready || send.isPending || deleting}>
+          <Send size={15} /> {mode === "summary" ? "Generate summary" : mode === "compare" ? "Compare" : "Send"}
+        </button>
       </form>
     </div>
   );
 }
 
 function ChatWorkspace({ session }: { session: WorkspaceSession }) {
-  const [active, setActive] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const active = params.get("conversation");
+  const summaryDocument = (location.state as { summaryDocument?: { id: string; filename: string } } | null)?.summaryDocument ?? null;
+  const setActive = (id: string | null) => setParams(id ? { conversation: id } : {});
   const client = useQueryClient();
   const listKey = [session.id, "chat", "conversations"];
   const refreshList = () => {
@@ -225,7 +336,7 @@ function ChatWorkspace({ session }: { session: WorkspaceSession }) {
           </nav>
         </aside>
         <section aria-label="Chat" className="min-w-0 panel">
-          {active ? <ConversationView key={active} session={session} id={active} onChange={refreshList} onDelete={() => { setActive(null); refreshList(); }} /> :
+          {active ? <ConversationView key={active} session={session} id={active} summaryDocument={summaryDocument} onChange={refreshList} onDelete={() => { setActive(null); refreshList(); }} /> :
             <NewConversation session={session} onCreate={(conversation) => { setActive(conversation.id); refreshList(); }} />}
         </section>
       </div>
