@@ -1,10 +1,18 @@
 import { Activity, CircleHelp } from "lucide-react";
+import { useState } from "react";
 import { Outlet } from "react-router-dom";
 
 import { Sidebar } from "./Sidebar";
+import type { ChatSession } from "../../features/chat/api";
 import { useApiHealth } from "../../hooks/useApiHealth";
 
+export interface WorkspaceSession {
+  session: ChatSession | null;
+  setSession: (session: ChatSession | null) => void;
+}
+
 export function AppLayout() {
+  const [session, setSession] = useState<ChatSession | null>(null);
   const { data, isLoading, isError } = useApiHealth();
 
   const isOnline = data?.status === "ok";
@@ -52,7 +60,7 @@ export function AppLayout() {
         </header>
 
         <div className="mx-auto max-w-7xl px-5 py-9 sm:px-8">
-          <Outlet />
+          <Outlet context={{ session, setSession } satisfies WorkspaceSession} />
 
           <footer className="mt-12 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-5 text-[11px] text-slate-600">
             <span>Universal AI Knowledge Base</span>

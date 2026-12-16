@@ -78,6 +78,20 @@ the returned citation IDs to saved chunk text and source locations. Answers
 abstain when the selected knowledge bases provide insufficient evidence.
 [Groq model documentation](https://console.groq.com/docs/model/openai/gpt-oss-20b)
 
+Use **AI chat** to sign in, select knowledge bases, ask follow-up questions, and
+open cited passages. Conversations are saved to your account. You can rename,
+reopen, or delete them from the chat screen.
+
+| API | Behavior |
+| --- | --- |
+| `POST /api/v1/conversations` | Create with `knowledge_base_ids` and optional `title` |
+| `GET /api/v1/conversations` | List your conversations with `page` and `page_size` |
+| `GET /api/v1/conversations/{id}` | Fetch a conversation and its knowledge bases |
+| `PATCH /api/v1/conversations/{id}` | Rename using `title` |
+| `DELETE /api/v1/conversations/{id}` | Delete the conversation and its history |
+| `GET /api/v1/conversations/{id}/messages` | Fetch history using `limit` and `before_sequence` |
+| `POST /api/v1/conversations/{id}/messages` | Send `content` with an optional UUID `request_id` for safe retries |
+
 ## Requirements
 
 - Python 3.13

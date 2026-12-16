@@ -15,6 +15,10 @@ class ConversationCreate(BaseModel):
     knowledge_base_ids: KnowledgeBaseIds
 
 
+class ConversationUpdate(BaseModel):
+    title: Title
+
+
 class ConversationRead(BaseModel):
     id: UUID
     title: str
@@ -23,8 +27,17 @@ class ConversationRead(BaseModel):
     updated_at: datetime
 
 
+class ConversationList(BaseModel):
+    items: list[ConversationRead]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
+
+
 class MessageCreate(BaseModel):
     content: Question
+    request_id: UUID | None = None
 
 
 class MessageRead(BaseModel):
@@ -37,6 +50,11 @@ class MessageRead(BaseModel):
     citations: list[Citation]
     token_count: int | None
     created_at: datetime
+
+
+class MessageList(BaseModel):
+    items: list[MessageRead]
+    next_before_sequence: int | None
 
 
 class ConversationTurn(BaseModel):

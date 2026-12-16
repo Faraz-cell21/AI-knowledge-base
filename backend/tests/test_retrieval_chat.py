@@ -1,6 +1,7 @@
 import asyncio
 import json
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -154,12 +155,14 @@ def test_scoped_search_and_grounded_conversation(client, providers):
     response = client.post(f"{API}/conversations", headers=owner, json=scope)
     assert response.status_code == 201
     path = f"{API}/conversations/{response.json()['id']}"
-    question = {"content": "Who are you?"}
-    assert client.post(f"{path}/messages", headers=outsider, json=question).status_code == 404
+    assert client.get(path, headers=outsider).status_code == 404
+    assert client.get(f"{path}/messages", headers=outsider).status_code == 404
+    assert client.delete(path, headers=outsider).status_code == 404
 
-    request = {"content": "What project launches Monday?"}
+    request = {"content": "What project launches Monday?", "request_id": str(uuid4())}
     state["source"] = 2
     assert client.post(f"{path}/messages", headers=owner, json=request).status_code == 502
+    assert client.get(f"{path}/messages", headers=owner).json()["items"] == []
     state["source"] = 1
     response = client.post(f"{path}/messages", headers=owner, json=request)
     assert response.status_code == 201, response.text
@@ -172,11 +175,22 @@ def test_scoped_search_and_grounded_conversation(client, providers):
     assert assistant["citations"][0]["chunk_id"] == hit["chunk_id"]
     assert assistant["citations"][0]["excerpt"] == hit["excerpt"]
     assert "Apollo" not in json.dumps(completions[-1])
+    assert client.post(f"{path}/messages", headers=owner, json=request).json() == turn
     assert len(completions) == 2
 
     new_question = {"content": "When does it launch?"}
     assert client.post(f"{path}/messages", headers=owner, json=new_question).status_code == 201
     assert completions[-1]["earlier_questions"] == [request["content"]]
+    history = client.get(f"{path}/messages?limit=2", headers=owner).json()
+    assert [message["sequence_number"] for message in history["items"]] == [3, 4]
+    earlier = client.get(
+        f"{path}/messages?before_sequence={history['next_before_sequence']}", headers=owner
+    ).json()
+    assert [message["sequence_number"] for message in earlier["items"]] == [1, 2]
+    response = client.patch(path, headers=owner, json={"title": "Project planning"})
+    assert response.json()["title"] == "Project planning"
+    assert client.delete(path, headers=owner).status_code == 204
+    assert client.get(f"{API}/conversations", headers=owner).json()["total"] == 0
 
 
 def test_vector_retry_replace_and_delete(client, providers):

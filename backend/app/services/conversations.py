@@ -1,18 +1,23 @@
 import re
 from datetime import UTC, datetime
-from uuid import UUID
+from math import ceil
+from uuid import UUID, uuid5
 
-from sqlalchemy import select
+from fastapi import HTTPException
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.models.conversation import Conversation
 from app.models.enums import MessageRole
 from app.models.message import Message
 from app.schemas.conversation import (
     ConversationCreate,
+    ConversationList,
     ConversationRead,
     ConversationTurn,
     MessageCreate,
+    MessageList,
 )
 from app.services.authorization import get_owned_conversation
 from app.services.groq import generate_answer
@@ -44,11 +49,69 @@ async def create_conversation(
     return conversation_read(conversation)
 
 
+async def list_conversations(
+    session: AsyncSession, user_id: UUID, page: int, page_size: int
+) -> ConversationList:
+    filters = [Conversation.user_id == user_id]
+    total = (
+        await session.scalar(select(func.count()).select_from(Conversation).where(*filters)) or 0
+    )
+    rows = await session.scalars(
+        select(Conversation)
+        .options(selectinload(Conversation.knowledge_bases))
+        .where(*filters)
+        .order_by(Conversation.updated_at.desc(), Conversation.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    return ConversationList(
+        items=[conversation_read(row) for row in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=ceil(total / page_size),
+    )
+
+
+async def list_messages(
+    session: AsyncSession,
+    user_id: UUID,
+    conversation_id: UUID,
+    limit: int,
+    before_sequence: int | None,
+) -> MessageList:
+    await get_owned_conversation(session, user_id, conversation_id)
+    statement = select(Message).where(Message.conversation_id == conversation_id)
+    if before_sequence is not None:
+        statement = statement.where(Message.sequence_number < before_sequence)
+    rows = list(
+        await session.scalars(statement.order_by(Message.sequence_number.desc()).limit(limit + 1))
+    )
+    return MessageList(
+        items=rows[:limit][::-1],
+        next_before_sequence=rows[limit - 1].sequence_number if len(rows) > limit else None,
+    )
+
+
 async def add_turn(
     session: AsyncSession, user_id: UUID, conversation_id: UUID, data: MessageCreate
 ) -> ConversationTurn:
     # Serialize turns within a conversation so each sees the preceding committed turn.
     conversation = await get_owned_conversation(session, user_id, conversation_id, for_update=True)
+    user_message_id = uuid5(conversation_id, str(data.request_id)) if data.request_id else None
+    if user_message_id is not None:
+        existing = await session.get(Message, user_message_id)
+        if existing is not None:
+            if existing.content != data.content:
+                raise HTTPException(status_code=409, detail="The request ID was already used.")
+            assistant = await session.scalar(
+                select(Message).where(
+                    Message.conversation_id == conversation_id,
+                    Message.sequence_number == existing.sequence_number + 1,
+                )
+            )
+            return ConversationTurn(user_message=existing, assistant_message=assistant)
+
     recent = list(
         await session.scalars(
             select(Message)
@@ -70,6 +133,7 @@ async def add_turn(
     answer = await generate_answer(data.content, sources, earlier_questions)
     sequence = recent[0].sequence_number + 1 if recent else 1
     user_message = Message(
+        id=user_message_id,
         conversation_id=conversation_id,
         role=MessageRole.USER,
         content=data.content,

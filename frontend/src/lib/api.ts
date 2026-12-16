@@ -26,12 +26,12 @@ export async function apiRequest<T>(
     ? endpoint
     : `/${endpoint}`;
 
+  const headers = new Headers(options.headers);
+  if (!headers.has("Accept")) headers.set("Accept", "application/json");
+
   const response = await fetch(`${API_BASE_URL}${normalizedEndpoint}`, {
     ...options,
-    headers: {
-      Accept: "application/json",
-      ...options.headers,
-    },
+    headers,
   });
 
   if (!response.ok) {
@@ -39,7 +39,11 @@ export async function apiRequest<T>(
 
     try {
       const body = (await response.json()) as ApiErrorResponse;
-      message = body.detail || body.message || message;
+      if (typeof body.detail === "string") {
+        message = body.detail;
+      } else if (typeof body.message === "string") {
+        message = body.message;
+      }
     } catch {
       // Keep the fallback message if the response isn't JSON.
     }
