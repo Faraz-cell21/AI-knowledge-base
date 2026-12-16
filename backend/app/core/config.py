@@ -11,9 +11,9 @@ MIN_AUTH_SECRET_KEY_LENGTH = 32
 class Settings(BaseSettings):
     """Application settings.
 
-    Every environment-specific value (hosts, origins, credentials, secrets)
-    comes from the environment or the project-root `.env` file. Only
-    non-sensitive tuning and the local Redis broker URL have defaults here.
+    Every environment-specific value (hosts, origins, credentials, secrets,
+    model identifiers, paths) is required and must come from the environment
+    or the project-root `.env` file. Only non-sensitive tuning has defaults here.
     """
 
     model_config = SettingsConfigDict(
@@ -36,14 +36,28 @@ class Settings(BaseSettings):
     database_url: SecretStr
     database_echo: bool = False
 
-    # Local Redis broker
-    redis_url: SecretStr = SecretStr("redis://127.0.0.1:6379/0")
+    # Redis broker
+    redis_url: SecretStr
+
+    # Local embeddings
+    embedding_model_name: str
+    embedding_model_revision: str
+    embedding_dimension: int = Field(gt=0)
+    embedding_device: str
+    embedding_cache_dir: Path
+    embedding_batch_size: int = Field(default=16, gt=0)
 
     # Authentication
     auth_secret_key: SecretStr
     auth_algorithm: str = "HS256"
     access_token_expire_minutes: int = Field(default=15, gt=0)
     refresh_token_expire_days: int = Field(default=7, gt=0)
+
+    @field_validator("embedding_cache_dir")
+    @classmethod
+    def resolve_embedding_cache_dir(cls, value: Path) -> Path:
+        # Relative paths are resolved from the project root, not the working directory.
+        return value if value.is_absolute() else PROJECT_ROOT / value
 
     @field_validator("auth_secret_key")
     @classmethod

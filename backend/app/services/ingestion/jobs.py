@@ -13,6 +13,7 @@ from app.models.document_chunk import DocumentChunk
 from app.models.enums import DocumentStatus, IngestionJobStatus
 from app.models.ingestion_job import IngestionJob
 from app.services.document_storage import resolve_storage_path
+from app.services.embeddings import EMBEDDING_MODEL, embed_texts
 from app.services.ingestion.chunking import ChunkMetadata, TextChunk, chunk_content
 from app.services.ingestion.content import ExtractedContent, ExtractionError
 from app.services.ingestion.pipeline import extract_document
@@ -38,6 +39,7 @@ class Claim:
 class IngestionResult:
     content: ExtractedContent
     chunks: list[TextChunk]
+    embeddings: list[list[float]]
 
 
 def _ingest(claim: Claim) -> IngestionResult:
@@ -48,7 +50,12 @@ def _ingest(claim: Claim) -> IngestionResult:
     chunks = chunk_content(content)
     if not chunks:
         raise ExtractionError("No readable content was found in the document.")
-    return IngestionResult(content, chunks)
+    try:
+        embeddings = embed_texts([chunk.text for chunk in chunks])
+    except Exception as error:
+        logger.exception("Failed to embed chunks for document %s", claim.document_id)
+        raise ExtractionError("Local embedding failed.", retryable=True) from error
+    return IngestionResult(content, chunks, embeddings)
 
 
 async def claim_next_job(session: AsyncSession) -> Claim | None:
@@ -128,14 +135,25 @@ async def finish_job(
 
     if isinstance(outcome, IngestionResult):
         content = outcome.content
+        existing_ids = {}
+        if claim.extracted_content is not None:
+            rows = await session.execute(
+                select(DocumentChunk.id, DocumentChunk.chunk_index, DocumentChunk.text).where(
+                    DocumentChunk.document_id == document.id
+                )
+            )
+            existing_ids = {(index, text): chunk_id for chunk_id, index, text in rows}
         await session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document.id))
         await session.execute(
             insert(DocumentChunk),
             [
                 {
+                    "id": existing_ids.get((index, chunk.text)) or uuid4(),
                     "document_id": document.id,
                     "chunk_index": index,
                     "text": chunk.text,
+                    "embedding": embedding,
+                    "embedding_model": EMBEDDING_MODEL,
                     "chunk_metadata": ChunkMetadata(
                         parser=content.parser,
                         filename=document.original_filename,
@@ -146,7 +164,9 @@ async def finish_job(
                         sources=chunk.sources,
                     ).model_dump(mode="json", exclude_none=True),
                 }
-                for index, chunk in enumerate(outcome.chunks)
+                for index, (chunk, embedding) in enumerate(
+                    zip(outcome.chunks, outcome.embeddings, strict=True)
+                )
             ],
         )
         job.status = IngestionJobStatus.COMPLETED

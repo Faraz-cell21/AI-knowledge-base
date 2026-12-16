@@ -24,6 +24,8 @@ help: ## Show available commands
 .PHONY: setup
 setup: env ## Install backend and frontend dependencies
 	cd $(BACKEND_DIR) && test -d .venv || $(PYTHON) -m venv .venv
+	cd $(BACKEND_DIR) && $(VENV_BIN)/pip install 'torch>=2.8,<3' \
+		--index-url https://download.pytorch.org/whl/cpu
 	cd $(BACKEND_DIR) && $(VENV_BIN)/pip install -r requirements-dev.txt
 	cd $(FRONTEND_DIR) && bun install
 
@@ -39,7 +41,9 @@ env: ## Create .env files from the examples if they are missing
 # --------------------------------------------------------------------------- #
 
 .PHONY: dev
-dev: db migrate ## Start Postgres, apply migrations, run backend, worker and frontend
+dev: db ## Start Postgres and Redis, migrate, and run the app and worker
+	$(COMPOSE) up -d --wait redis
+	@$(MAKE) --no-print-directory migrate
 	@$(MAKE) --no-print-directory -j3 backend worker frontend
 
 .PHONY: backend
@@ -52,6 +56,11 @@ worker: ## Run the Celery ingestion worker with its scheduler (needs Redis)
 	cd $(BACKEND_DIR) && $(VENV_BIN)/celery -A app.workers.ingestion:celery_app worker \
 		--beat --loglevel=INFO --concurrency=1 \
 		--schedule ../storage/temporary/celerybeat-schedule
+
+.PHONY: embedding-model
+embedding-model: ## Download and cache the local embedding model
+	cd $(BACKEND_DIR) && $(VENV_BIN)/python -c \
+		'from app.services.embeddings import load_embedding_model; load_embedding_model()'
 
 .PHONY: frontend
 frontend: ## Run the Vite dev server

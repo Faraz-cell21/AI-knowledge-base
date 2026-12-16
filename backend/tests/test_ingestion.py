@@ -2,6 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 from shutil import which
+from unittest.mock import Mock
 
 import pymupdf
 import pytest
@@ -9,6 +10,7 @@ from docx import Document
 from openpyxl import Workbook
 from PIL import Image, ImageDraw, ImageFont
 from pptx import Presentation
+from sqlalchemy import select
 from test_documents import (
     create_authenticated_user,
     create_knowledge_base,
@@ -16,6 +18,8 @@ from test_documents import (
 )
 
 from app.db.dependencies import get_db_session
+from app.models.document_chunk import DocumentChunk
+from app.services import embeddings
 from app.services.ingestion.chunking import MAX_CHUNK_CHARACTERS, chunk_content
 from app.services.ingestion.content import (
     ContentBuilder,
@@ -190,7 +194,22 @@ def document_url(knowledge_base: dict, document: dict) -> str:
     return f"/api/v1/knowledge-bases/{knowledge_base['id']}/documents/{document['id']}"
 
 
-def test_worker_extracts_uploaded_document(client):
+@pytest.fixture
+def embedding_model(monkeypatch):
+    def encode(texts, **kwargs):
+        vectors = []
+        for index, _ in enumerate(texts):
+            vector = [0.0] * embeddings.EMBEDDING_DIMENSION
+            vector[index] = 1.0
+            vectors.append(vector)
+        return Mock(tolist=Mock(return_value=vectors))
+
+    model = Mock(encode=Mock(side_effect=encode))
+    monkeypatch.setattr(embeddings, "load_embedding_model", lambda: model)
+    return model
+
+
+def test_worker_extracts_uploaded_document(client, embedding_model):
     headers = create_authenticated_user(client)
     knowledge_base = create_knowledge_base(client, headers)
     document = upload_text_document(client, headers, knowledge_base["id"]).json()
@@ -216,6 +235,20 @@ def test_worker_extracts_uploaded_document(client):
     assert chunk["chunk_index"] == 0
     assert chunk["metadata"]["filename"] == "notes.txt"
     assert chunk["metadata"]["sources"][0]["location"] == {"line": 1}
+    assert "embedding" not in chunk
+
+    async def stored_embedding():
+        async with session_factory(client)() as session:
+            result = await session.execute(
+                select(DocumentChunk.embedding, DocumentChunk.embedding_model)
+            )
+            return result.one()
+
+    vector, model_id = asyncio.run(stored_embedding())
+    assert vector == [1.0] + [0.0] * (embeddings.EMBEDDING_DIMENSION - 1)
+    assert model_id == embeddings.EMBEDDING_MODEL
+    assert embedding_model.encode.call_args.args == ([chunk["text"]],)
+    assert embedding_model.encode.call_args.kwargs["normalize_embeddings"] is True
 
 
 def test_chunking_prose_bounds_overlap_and_source_offsets():
@@ -264,7 +297,7 @@ def test_chunking_keeps_rows_together_and_tracks_oversize_rows():
     assert chunks[-1].text == "other"
 
 
-def test_chunk_listing_paginates_and_respects_ownership_and_replacement(client):
+def test_chunk_listing_paginates_and_respects_ownership_and_replacement(client, embedding_model):
     headers = create_authenticated_user(client)
     other_headers = create_authenticated_user(client, "other@example.com")
     knowledge_base = create_knowledge_base(client, headers)
@@ -308,7 +341,7 @@ def test_retryable_error_requeues_job(client):
     assert claim(client).job_id == claimed.job_id
 
 
-def test_failed_document_can_be_retried(client):
+def test_failed_document_can_be_retried(client, embedding_model):
     headers = create_authenticated_user(client)
     knowledge_base = create_knowledge_base(client, headers)
     document = upload_text_document(client, headers, knowledge_base["id"]).json()
@@ -330,6 +363,26 @@ def test_failed_document_can_be_retried(client):
     assert client.get(url, headers=headers).json()["status"] == "completed"
 
 
+def test_invalid_embeddings_cannot_complete_ingestion(client, embedding_model):
+    headers = create_authenticated_user(client)
+    knowledge_base = create_knowledge_base(client, headers)
+    document = upload_text_document(client, headers, knowledge_base["id"]).json()
+    url = document_url(knowledge_base, document)
+    embedding_model.encode.side_effect = None
+    embedding_model.encode.return_value.tolist.return_value = [
+        [float("nan")] * embeddings.EMBEDDING_DIMENSION
+    ]
+
+    for status in ("queued", "queued", "failed"):
+        assert asyncio.run(process_next_job(session_factory(client)))
+        current = client.get(url, headers=headers).json()
+        assert current["status"] == status
+        assert current["chunk_count"] == 0
+
+    assert current["error_message"] == "Local embedding failed."
+    assert not asyncio.run(process_next_job(session_factory(client)))
+
+
 def test_result_for_replaced_document_is_discarded(client):
     headers = create_authenticated_user(client)
     knowledge_base = create_knowledge_base(client, headers)
@@ -346,6 +399,7 @@ def test_result_for_replaced_document_is_discarded(client):
 
     builder = ContentBuilder("text")
     builder.add("Stale content.", SourceLocation(line=1))
-    stale = IngestionResult(builder.content, chunk_content(builder.content))
+    vector = [1.0] + [0.0] * (embeddings.EMBEDDING_DIMENSION - 1)
+    stale = IngestionResult(builder.content, chunk_content(builder.content), [vector])
     assert not finish(client, claimed, stale)
     assert client.get(url, headers=headers).json()["status"] == "queued"

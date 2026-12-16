@@ -30,7 +30,7 @@ services:
     image: redis:7-alpine
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+      - "${REDIS_BIND_ADDRESS:?REDIS_BIND_ADDRESS must be set}:${REDIS_PORT:?REDIS_PORT must be set}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s

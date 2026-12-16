@@ -24,8 +24,9 @@ Retrieval-Augmented Generation (RAG).
 
 ## Development status
 
-Uploaded documents are extracted, split into chunks, and stored with source
-locations and OCR metadata. Each document reports its `chunk_count`. Owners can
+Uploaded documents are extracted and split into chunks. The ingestion worker
+stores each chunk with a local embedding, its source locations, and OCR metadata.
+Each document reports its `chunk_count`. Owners can
 inspect the chunks through
 `GET /api/v1/knowledge-bases/{knowledge_base_id}/documents/{document_id}/chunks`
 using the `page` and `page_size` query parameters.
@@ -35,9 +36,27 @@ prose. Chunk indexes and source unit indexes are zero-based. Source offsets are
 character offsets into the corresponding normalized unit returned by the
 document's `/content` endpoint, with exclusive end offsets.
 
-The chunk migration queues documents with saved extractions. Keep the ingestion
-worker running after `make migrate` so those documents are chunked from the
-saved text.
+### Local embeddings
+
+The worker embeds chunks locally through Sentence Transformers. The model,
+pinned revision, vector dimension and device come from `EMBEDDING_MODEL_NAME`,
+`EMBEDDING_MODEL_REVISION`, `EMBEDDING_DIMENSION` and `EMBEDDING_DEVICE` in
+`.env`. The example config uses `BAAI/bge-small-en-v1.5` on CPU (384 dimensions,
+up to 512 tokens per chunk). Each chunk stores its normalized vector and the
+`name@revision` that produced it. Document text stays on the local
+machine during inference. [BGE model card](https://huggingface.co/BAAI/bge-small-en-v1.5)
+
+Run `make embedding-model` to cache the model before starting the worker, or
+let the first ingestion job download it. The cache defaults to `storage/models`.
+Use `EMBEDDING_CACHE_DIR` and `EMBEDDING_BATCH_SIZE` in `.env` to change the cache
+location or batch size. Set `HF_HUB_OFFLINE=1` in the worker environment to use
+only cached model files.
+
+The embedding migration queues completed documents with saved extractions for
+backfill. Keep the worker running after `make migrate` so it can embed those
+documents using their saved text. An embedding failure follows the ingestion
+retry policy, and a document completes only after all its chunk vectors have
+been saved.
 
 ## Requirements
 
@@ -54,7 +73,7 @@ Common tasks are wrapped in the root `Makefile`. Run `make` to list them all.
 
 ```bash
 make setup   # create .env files, backend venv, and install all dependencies
-make dev     # start Postgres, apply migrations, run backend, worker and frontend
+make dev     # start Postgres and Redis, migrate, run backend, worker and frontend
 ```
 
 Edit `.env` (and `frontend/.env.local`) after `make setup` creates them.
@@ -64,6 +83,7 @@ Edit `.env` (and `frontend/.env.local`) after `make setup` creates them.
 | `make backend`                | Run the FastAPI server with auto-reload        |
 | `make frontend`               | Run the Vite dev server                        |
 | `make worker`                 | Run the Celery ingestion worker and scheduler  |
+| `make embedding-model`        | Download and cache the local embedding model   |
 | `make db`                     | Start Postgres and wait until it is healthy    |
 | `make db-shell`               | Open `psql` inside the Postgres container      |
 | `make db-logs`                | Follow Postgres logs                           |
