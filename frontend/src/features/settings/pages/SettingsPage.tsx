@@ -14,7 +14,7 @@ export function SettingsPage() {
       <EmptyState
         icon={<Settings size={26} />}
         title="Settings are not available yet"
-        description="Account settings, security preferences, and application configuration will be added as the corresponding features are implemented."
+        description="Account and workspace preferences will appear here when available."
       />
     </>
   );

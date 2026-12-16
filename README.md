@@ -78,8 +78,8 @@ the returned citation IDs to saved chunk text and source locations. Answers
 abstain when the selected knowledge bases provide insufficient evidence.
 [Groq model documentation](https://console.groq.com/docs/model/openai/gpt-oss-20b)
 
-Use **AI chat** to sign in, select knowledge bases, ask follow-up questions, and
-open cited passages. Conversations are saved to your account. You can rename,
+Sign in to the workspace, then use **AI chat** to select knowledge bases, ask
+follow-up questions, and open cited passages. Conversations are saved to your account. You can rename,
 reopen, or delete them from the chat screen.
 
 | API | Behavior |
@@ -91,6 +91,17 @@ reopen, or delete them from the chat screen.
 | `DELETE /api/v1/conversations/{id}` | Delete the conversation and its history |
 | `GET /api/v1/conversations/{id}/messages` | Fetch history using `limit` and `before_sequence` |
 | `POST /api/v1/conversations/{id}/messages` | Send `content` with an optional UUID `request_id` for safe retries |
+
+### Dashboard and document workspace
+
+- **Dashboard** shows account totals, recent uploads, ingestion status, and backend health.
+- **Knowledge bases** lets you search, create, edit, and delete collections.
+- **Documents** lets you select a collection, upload files, and track ingestion.
+  Open a document to download or replace the original, retry failed ingestion,
+  delete the file, or inspect extracted text and indexed chunks with source locations.
+
+The dashboard and document screens refresh while ingestion is active. The workspace
+shares a sign-in across pages. Reloading the app requires signing in again.
 
 ## Requirements
 

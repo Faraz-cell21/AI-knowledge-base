@@ -1,200 +1,136 @@
-import {
-  Activity,
-  Boxes,
-  FileText,
-  FolderOpen,
-  MessageSquare,
-  ShieldCheck,
-  Sparkles,
-  Upload,
-  Zap,
-} from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Activity, Boxes, FileText, Layers, MessageSquare, Upload } from "lucide-react";
+import { Link } from "react-router-dom";
 
+import { EmptyState } from "../../../components/ui/EmptyState";
 import { PageHeader } from "../../../components/ui/PageHeader";
+import { QueryError } from "../../../components/ui/QueryError";
 import { StatusBadge } from "../../../components/ui/StatusBadge";
+import { buttonStyle, primaryStyle } from "../../../components/ui/controls";
 import { useApiHealth } from "../../../hooks/useApiHealth";
+import { SignIn } from "../../auth/SignIn";
+import type { WorkspaceSession } from "../../auth/session";
+import { useWorkspaceSession } from "../../auth/useWorkspaceSession";
+import { documentLink, formatDate, isProcessing, type DocumentRecord, type DocumentStatus } from "../../documents/api";
+import { DocumentStatusBadge } from "../../documents/components/DocumentStatusBadge";
 
-const stats = [
-  { label: "Knowledge bases", icon: Boxes },
-  { label: "Documents", icon: FileText },
-  { label: "Indexed chunks", icon: FolderOpen },
-  { label: "AI conversations", icon: MessageSquare },
-];
+interface DashboardSummary {
+  knowledge_bases: number;
+  documents: number;
+  indexed_chunks: number;
+  conversations: number;
+  document_statuses: Partial<Record<DocumentStatus, number>>;
+  recent_documents: (Pick<DocumentRecord, "id" | "knowledge_base_id" | "original_filename" | "status" | "created_at"> & {
+    knowledge_base_name: string;
+  })[];
+}
 
-const steps = [
-  {
-    number: "01",
-    title: "Create a knowledge base",
-    description: "Organize information into separate collections.",
-    icon: Boxes,
-  },
-  {
-    number: "02",
-    title: "Upload documents",
-    description: "Add PDFs, Office files, spreadsheets, and more.",
-    icon: Upload,
-  },
-  {
-    number: "03",
-    title: "Ask your documents",
-    description: "Get evidence-backed answers with source references.",
-    icon: Zap,
-  },
-];
+const metrics = [
+  { key: "knowledge_bases", label: "Knowledge bases", icon: Boxes, to: "/knowledge-bases" },
+  { key: "documents", label: "Documents", icon: FileText, to: "/documents" },
+  { key: "indexed_chunks", label: "Indexed chunks", icon: Layers, to: "/documents" },
+  { key: "conversations", label: "Conversations", icon: MessageSquare, to: "/chat" },
+] as const;
+
+const statuses: DocumentStatus[] = ["completed", "processing", "queued", "pending", "failed"];
+
+function DashboardOverview({ session }: { session: WorkspaceSession }) {
+  const summary = useQuery({
+    queryKey: [session.id, "dashboard"],
+    queryFn: ({ signal }) => session.request<DashboardSummary>("/dashboard", { signal }),
+    refetchInterval: ({ state }) => statuses.some((status) => isProcessing(status) && state.data?.document_statuses[status]) ? 3000 : 30000,
+  });
+
+  if (summary.error) return <QueryError error={summary.error} retry={() => void summary.refetch()} />;
+  if (!summary.data) return <p role="status" className="text-sm text-muted">Loading workspace overview…</p>;
+
+  const data = summary.data;
+  return (
+    <div className="grid gap-6">
+      <section aria-label="Workspace totals" className="panel grid overflow-hidden sm:grid-cols-2 xl:grid-cols-4">
+        {metrics.map(({ key, label, icon: Icon, to }) => (
+          <Link key={key} to={to} className="border-b border-line px-5 py-4 last:border-b-0 hover:bg-nav focus-visible:-outline-offset-2 sm:odd:border-r sm:nth-last-2:border-b-0 xl:border-r xl:border-b-0 xl:last:border-r-0">
+            <p className="flex items-center gap-2 text-sm font-medium text-body">
+              <Icon size={16} aria-hidden="true" className="text-brand" /> {label}
+            </p>
+            <p className="mt-2 text-2xl leading-none font-semibold tabular-nums">{data[key].toLocaleString()}</p>
+          </Link>
+        ))}
+      </section>
+      {data.documents === 0 ? (
+        <EmptyState icon={<FileText size={26} />} title="Your workspace has no documents" description={data.knowledge_bases ? "Upload a document to start building your index." : "Create a knowledge base to start organizing documents."} action={
+          <Link className={primaryStyle} to={data.knowledge_bases ? "/documents" : "/knowledge-bases"}>{data.knowledge_bases ? "Upload a document" : "Manage knowledge bases"}</Link>
+        } />
+      ) : (
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+          <section className="min-w-0 panel p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="flex items-center gap-2 text-sm font-semibold"><FileText size={17} aria-hidden="true" /> Recent documents</h2>
+              <Link className={buttonStyle} to="/documents">View documents</Link>
+            </div>
+            <ul className="mt-4 divide-y divide-line">
+              {data.recent_documents.map((document) => (
+                <li key={document.id} className="flex items-start justify-between gap-3 py-2.5">
+                  <div className="min-w-0">
+                    <Link className="text-[13px] font-medium hover:text-brand hover:underline [overflow-wrap:anywhere]" to={documentLink(document)}>{document.original_filename}</Link>
+                    <p className="mt-1 text-xs text-muted [overflow-wrap:anywhere]">{document.knowledge_base_name} · {formatDate(document.created_at)}</p>
+                  </div>
+                  <DocumentStatusBadge status={document.status} />
+                </li>
+              ))}
+            </ul>
+          </section>
+          <section className="panel p-5">
+            <h2 className="text-sm font-semibold">Document status</h2>
+            <dl className="mt-4 divide-y divide-line">
+              {statuses.map((status) => (
+                <div key={status} className="flex justify-between gap-3 py-2.5 text-sm">
+                  <dt><DocumentStatusBadge status={status} /></dt>
+                  <dd className="font-medium tabular-nums">{(data.document_statuses[status] ?? 0).toLocaleString()}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BackendStatus() {
+  const { data, isLoading, isError } = useApiHealth();
+  const online = !isError && data?.status === "ok";
+  return (
+    <section className="mt-6 panel p-5">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2 text-sm font-semibold"><Activity size={17} className="text-brand" /> Backend connection</h2>
+        <StatusBadge status={isLoading ? "warning" : online ? "success" : "error"}>
+          {isLoading ? "Checking" : online ? "Connected" : "Disconnected"}
+        </StatusBadge>
+      </div>
+      {data && (
+        <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-3">
+          {[["Service", data.service], ["API version", data.version], ["Environment", data.environment]].map(([label, value]) => (
+            <div key={label}>
+              <dt className="text-xs text-muted">{label}</dt>
+              <dd className="mt-1 text-body">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
+  );
+}
 
 export function DashboardPage() {
-  const { data, isLoading, isError } = useApiHealth();
-
-  const apiOnline = data?.status === "ok";
-
+  const { session, setSession } = useWorkspaceSession();
   return (
     <>
-      <PageHeader
-        title="Dashboard"
-        description="An overview of your document intelligence workspace."
-      />
-
-      <section className="relative overflow-hidden rounded-2xl border border-indigo-400/15 bg-gradient-to-br from-indigo-500/[0.16] via-[#171b35] to-[#111827] p-7 sm:p-10">
-        <div className="pointer-events-none absolute -right-20 -top-32 h-80 w-80 rounded-full bg-indigo-500/10 blur-3xl" />
-
-        <div className="relative max-w-2xl">
-          <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-indigo-300/15 bg-indigo-400/10 px-3 py-1.5 text-xs text-indigo-200">
-            <Sparkles size={13} />
-            Your document intelligence workspace
-          </div>
-
-          <h2 className="text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">
-            Your knowledge,
-            <br />
-            <span className="text-indigo-300">connected.</span>
-          </h2>
-
-          <p className="mt-4 max-w-lg text-sm leading-6 text-slate-400">
-            Bring your documents together, search across your knowledge, and
-            get evidence-backed answers with source references.
-          </p>
-        </div>
-      </section>
-
-      <section className="mt-8">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-200">
-            Workspace overview
-          </h2>
-          <StatusBadge status="neutral">Awaiting setup</StatusBadge>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {stats.map(({ label, icon: Icon }) => (
-            <div
-              key={label}
-              className="rounded-xl border border-white/[0.07] bg-[#101625] p-5"
-            >
-              <div className="flex items-center justify-between">
-                <p className="text-xs text-slate-500">{label}</p>
-                <Icon size={17} className="text-slate-500" />
-              </div>
-
-              <p className="mt-5 text-sm font-medium text-slate-300">
-                Not configured
-              </p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="mt-9">
-        <h2 className="mb-4 text-sm font-semibold text-slate-200">
-          Getting started
-        </h2>
-
-        <div className="grid gap-4 md:grid-cols-3">
-          {steps.map(({ number, title, description, icon: Icon }) => (
-            <div
-              key={number}
-              className="rounded-xl border border-white/[0.07] bg-[#101625] p-5"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium tracking-widest text-indigo-300">
-                  {number}
-                </span>
-                <Icon size={18} className="text-slate-500" />
-              </div>
-
-              <h3 className="mt-5 text-sm font-semibold text-slate-200">
-                {title}
-              </h3>
-
-              <p className="mt-2 text-xs leading-5 text-slate-500">
-                {description}
-              </p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="mt-9 rounded-xl border border-white/[0.07] bg-[#101625] p-5 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <Activity size={17} className="text-indigo-300" />
-              <h2 className="text-sm font-semibold text-slate-200">
-                Backend connection
-              </h2>
-            </div>
-
-            <p className="mt-2 text-xs text-slate-500">
-              Live status from your FastAPI health endpoint.
-            </p>
-          </div>
-
-          <StatusBadge
-            status={
-              isLoading ? "warning" : apiOnline ? "success" : "error"
-            }
-          >
-            {isLoading
-              ? "Checking"
-              : apiOnline
-                ? "Connected"
-                : "Disconnected"}
-          </StatusBadge>
-        </div>
-
-        <div className="mt-5 grid gap-4 border-t border-white/[0.07] pt-5 sm:grid-cols-3">
-          <div>
-            <p className="text-[11px] text-slate-500">Service</p>
-            <p className="mt-1 text-sm text-slate-300">
-              {data?.service ?? "Unavailable"}
-            </p>
-          </div>
-
-          <div>
-            <p className="text-[11px] text-slate-500">API version</p>
-            <p className="mt-1 text-sm text-slate-300">
-              {data?.version ?? "Unavailable"}
-            </p>
-          </div>
-
-          <div>
-            <p className="text-[11px] text-slate-500">Environment</p>
-            <p className="mt-1 text-sm text-slate-300">
-              {data?.environment ?? "Unavailable"}
-            </p>
-          </div>
-        </div>
-
-        {isError && (
-          <p className="mt-4 text-xs text-rose-300">
-            The backend health endpoint could not be reached.
-          </p>
-        )}
-
-        <div className="mt-5 flex items-center gap-2 text-xs text-slate-500">
-          <ShieldCheck size={14} />
-          Backend health is checked every 30 seconds.
-        </div>
-      </section>
+      <PageHeader title="Dashboard" description="View your workspace activity and document status." action={session && (
+        <Link className={primaryStyle} to="/documents?upload=1"><Upload size={15} aria-hidden="true" /> Upload document</Link>
+      )} />
+      {session ? <DashboardOverview key={session.id} session={session} /> : <SignIn onSignIn={setSession} />}
+      <BackendStatus />
     </>
   );
 }

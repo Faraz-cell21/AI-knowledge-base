@@ -1,74 +1,53 @@
-import { Activity, CircleHelp } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { BookOpen, LogOut } from "lucide-react";
 import { useState } from "react";
-import { Outlet } from "react-router-dom";
+import { Link, Outlet } from "react-router-dom";
 
-import { Sidebar } from "./Sidebar";
-import type { ChatSession } from "../../features/chat/api";
+import type { WorkspaceSession } from "../../features/auth/session";
 import { useApiHealth } from "../../hooks/useApiHealth";
-
-export interface WorkspaceSession {
-  session: ChatSession | null;
-  setSession: (session: ChatSession | null) => void;
-}
+import { StatusBadge } from "../ui/StatusBadge";
+import { buttonStyle } from "../ui/controls";
+import { Sidebar } from "./Sidebar";
 
 export function AppLayout() {
-  const [session, setSession] = useState<ChatSession | null>(null);
+  const [session, setSession] = useState<WorkspaceSession | null>(null);
+  const client = useQueryClient();
+  const logout = useMutation({
+    mutationFn: (current: WorkspaceSession) => current.signOut(),
+    onMutate: (current) => {
+      setSession(null);
+      client.removeQueries({ queryKey: [current.id] });
+    },
+  });
   const { data, isLoading, isError } = useApiHealth();
-
-  const isOnline = data?.status === "ok";
+  const isOnline = !isError && data?.status === "ok";
 
   return (
-    <div className="min-h-screen bg-[#090d18] text-slate-100">
+    <div className="min-h-dvh lg:grid lg:grid-cols-[13.5rem_minmax(0,1fr)] lg:grid-rows-[auto_1fr]">
+      <header className="flex min-h-16 items-center justify-between gap-x-4 gap-y-2 border-b border-brand/20 bg-canvas px-4 py-3 lg:col-span-2 lg:px-6">
+        <Link to="/" className="flex min-w-0 items-center gap-2.5 text-sm leading-tight font-semibold text-brand sm:text-base">
+          <BookOpen size={21} aria-hidden="true" className="shrink-0" />
+          <span>Universal AI Knowledge Base</span>
+        </Link>
+
+        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+          <div role="status" className="hidden sm:block">
+            <StatusBadge status={isLoading ? "neutral" : isOnline ? "success" : "error"}>
+              {isLoading ? "Checking API" : isOnline ? "API connected" : "API unavailable"}
+            </StatusBadge>
+          </div>
+          {session && (
+            <button type="button" className={buttonStyle} onClick={() => logout.mutate(session)}>
+              <LogOut size={14} aria-hidden="true" /> Sign out
+            </button>
+          )}
+        </div>
+      </header>
+
       <Sidebar />
-
-      <main className="min-h-screen lg:pl-64">
-        <header className="flex h-20 items-center justify-between border-b border-white/[0.07] px-5 sm:px-8">
-          <div>
-            <p className="text-xs text-slate-500">
-              Universal AI Knowledge Base
-            </p>
-            <p className="mt-1 text-sm font-medium text-slate-200">
-              Document intelligence workspace
-            </p>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <div className="hidden items-center gap-2 rounded-full border border-white/[0.07] bg-white/[0.025] px-3 py-2 sm:flex">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  isLoading
-                    ? "bg-amber-400"
-                    : isOnline
-                      ? "bg-emerald-400"
-                      : "bg-rose-400"
-                }`}
-              />
-
-              <span className="text-xs text-slate-400">
-                {isLoading
-                  ? "Checking API"
-                  : isOnline
-                    ? "API connected"
-                    : "API unavailable"}
-              </span>
-            </div>
-
-            <div className="flex h-9 w-9 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.04] text-slate-400">
-              <CircleHelp size={17} />
-            </div>
-          </div>
-        </header>
-
-        <div className="mx-auto max-w-7xl px-5 py-9 sm:px-8">
-          <Outlet context={{ session, setSession } satisfies WorkspaceSession} />
-
-          <footer className="mt-12 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-5 text-[11px] text-slate-600">
-            <span>Universal AI Knowledge Base</span>
-            <span className="flex items-center gap-2">
-              <Activity size={12} />
-              {isError ? "Backend connection unavailable" : "Development"}
-            </span>
-          </footer>
+      <main className="min-w-0">
+        <div className="mx-auto max-w-7xl px-4 py-7 sm:px-8 lg:px-10 lg:py-9">
+          <Outlet context={{ session, setSession }} />
         </div>
       </main>
     </div>

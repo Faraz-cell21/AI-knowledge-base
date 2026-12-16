@@ -21,13 +21,14 @@ export class ApiError extends Error {
 export async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {},
+  format: "json" | "blob" = "json",
 ): Promise<T> {
   const normalizedEndpoint = endpoint.startsWith("/")
     ? endpoint
     : `/${endpoint}`;
 
   const headers = new Headers(options.headers);
-  if (!headers.has("Accept")) headers.set("Accept", "application/json");
+  if (!headers.has("Accept")) headers.set("Accept", format === "blob" ? "application/octet-stream" : "application/json");
 
   const response = await fetch(`${API_BASE_URL}${normalizedEndpoint}`, {
     ...options,
@@ -41,6 +42,8 @@ export async function apiRequest<T>(
       const body = (await response.json()) as ApiErrorResponse;
       if (typeof body.detail === "string") {
         message = body.detail;
+      } else if (Array.isArray(body.detail) && body.detail.length > 0) {
+        message = body.detail.map((issue) => issue.msg).join(" ");
       } else if (typeof body.message === "string") {
         message = body.message;
       }
@@ -55,5 +58,13 @@ export async function apiRequest<T>(
     return undefined as T;
   }
 
-  return (await response.json()) as T;
+  return (format === "blob" ? await response.blob() : await response.json()) as T;
+}
+
+export function json(method: string, body: unknown): RequestInit {
+  return {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  };
 }
